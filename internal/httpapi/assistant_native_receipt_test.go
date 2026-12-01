@@ -264,3 +264,55 @@ func TestSharedNativeSessionLogsWhereHistoryDiverged(t *testing.T) {
 		t.Fatalf("divergence not logged with its position: %q", got)
 	}
 }
+
+// The owner's GET lazily attaches generated images to an assistant message and
+// removes the local file paths from its text (materializeWorkspaceImages), then
+// saves the result. That is display housekeeping, not a change of what the
+// model produced, so it must not discard the native session.
+func TestSharedNativeSessionSurvivesWorkspaceImageMaterialization(t *testing.T) {
+	t.Setenv("AGENTFLOW_CONVERSATION_DIR", t.TempDir())
+	saved := domain.AssistantSession{ID: "native-materialize"}
+	history := []assistantMessage{
+		{Role: "user", Content: "画一张图"},
+		{Role: "assistant", Content: `{"message":"已生成。\n图片位置：\n` + "`/data/ws/generated-images/a.png`" + `","drafts":[]}`,
+			Attachments: []domain.AssistantAttachment{{Name: "a.png", MimeType: "image/png"}}},
+		{Role: "user", Content: "谢谢"},
+		{Role: "assistant", Content: `{"message":"不客气","drafts":[]}`},
+	}
+	commitNativeTurn(t, saved, history)
+	conv := assistantConversation{Messages: append([]assistantMessage(nil), history...)}
+	if !materializeWorkspaceImages(1, &conv) || conv.Messages[1].Content == history[1].Content {
+		t.Fatal("test setup: the GET-time materialization changed nothing")
+	}
+	if !nativeResumes(t, saved, withNextUser(conv.Messages, "继续")) {
+		t.Fatal("GET-time image materialization discarded the native session")
+	}
+}
+
+// Only the housekeeping is ignored: a change to the text itself, or to what the
+// user attached, still forks the conversation.
+func TestSharedNativeSessionStillRebuildsAfterMessageTextOrUserAttachmentEdit(t *testing.T) {
+	history := []assistantMessage{
+		{Role: "user", Content: "看这张图", Attachments: []domain.AssistantAttachment{{Name: "in.png", MimeType: "image/png"}}},
+		{Role: "assistant", Content: `{"message":"这是一张猫的照片","drafts":[]}`},
+	}
+	cases := map[string]func([]assistantMessage){
+		"assistant text": func(m []assistantMessage) { m[1].Content = `{"message":"这是一张狗的照片","drafts":[]}` },
+		"user attachment": func(m []assistantMessage) {
+			m[0].Attachments = []domain.AssistantAttachment{{Name: "other.png", MimeType: "image/png"}}
+		},
+		"user attachment gone": func(m []assistantMessage) { m[0].Attachments = nil },
+	}
+	for name, edit := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_CONVERSATION_DIR", t.TempDir())
+			saved := domain.AssistantSession{ID: "native-attach-" + name}
+			commitNativeTurn(t, saved, history)
+			edited := append([]assistantMessage(nil), history...)
+			edit(edited)
+			if nativeResumes(t, saved, withNextUser(edited, "继续")) {
+				t.Fatal("a real edit resumed the stale native session")
+			}
+		})
+	}
+}

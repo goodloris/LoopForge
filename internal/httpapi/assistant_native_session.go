@@ -50,9 +50,11 @@ func assistantSharedSessionRoot(id string) string {
 // assistantMessageHashes identifies each prompt message of a checkpoint. A
 // stored assistant reply is hashed by what the model produced (see
 // assistantReplySemantics), not by its bytes: the host and the user keep
-// writing into stored drafts after the native session saw them (receipts,
-// save errors, decisions, deadlines), and none of that is a fork of the
-// conversation.
+// writing into stored replies after the native session saw them (draft
+// receipts, decisions, GET-time image attachments), and none of that is a
+// fork of the conversation. Known gap: attachWorkspaceDeck inserts a slides
+// block into the text of replies that mention ppt/slides; that still changes
+// the hash.
 func assistantMessageHashes(messages []assistantMessage) []string {
 	return assistantPromptMessageHashes(messages, true)
 }
@@ -68,7 +70,12 @@ func assistantPromptMessageHashes(messages []assistantMessage, semantic bool) []
 	for i, message := range messages {
 		prompt := assistantPromptMessages([]assistantMessage{message})[0]
 		if semantic && prompt.Role == "assistant" {
-			prompt.Content = assistantReplySemantics(prompt.Content)
+			// Attachments of a reply are output the owner's GET attaches
+			// later (materializeWorkspaceImages), together with removing the
+			// local image paths from its text; neither is a fork. Attachments
+			// of a user message are model input and stay in the hash.
+			prompt.Attachments = nil
+			prompt.Content = assistantReplySemantics(stripMediaPathsInContent(prompt.Content))
 		}
 		data, _ := json.Marshal(prompt)
 		sum := sha256.Sum256(data)
