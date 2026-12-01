@@ -125,6 +125,23 @@ func assistantSystemPromptForRequest(req assistantRequest, mode string) string {
 	return withSpaceDeliverable(req, assistantSystemPromptForMode(mode))
 }
 
+// assistantDraftReceiptFields are what an approval receipt writes into a draft
+// of a stored assistant reply. sharedReceiptUpdate accepts exactly these
+// changes. Native session checkpoints are deliberately wider: they ignore
+// every field the model did not write (assistantReplySemantics).
+var assistantDraftReceiptFields = []string{"saved", "savedId", "savedResult"}
+
+func scrubAssistantDraftReceipts(reply map[string]any) {
+	drafts, _ := reply["drafts"].([]any)
+	for _, draft := range drafts {
+		if x, ok := draft.(map[string]any); ok {
+			for _, field := range assistantDraftReceiptFields {
+				delete(x, field)
+			}
+		}
+	}
+}
+
 // Only approval receipts may update a shared transcript. Existing messages and
 // attribution are immutable; the optimistic timestamp prevents stale overwrites.
 func sharedReceiptUpdate(old, next domain.AssistantSession, userID int64, name string) error {
@@ -141,18 +158,8 @@ func sharedReceiptUpdate(old, next domain.AssistantSession, userID int64, name s
 			if json.Unmarshal([]byte(m.Content), &a) != nil || json.Unmarshal([]byte(n.Content), &b) != nil {
 				return fmt.Errorf("不能改写共享会话回复")
 			}
-			scrub := func(v map[string]any) {
-				ds, _ := v["drafts"].([]any)
-				for _, d := range ds {
-					if x, ok := d.(map[string]any); ok {
-						delete(x, "saved")
-						delete(x, "savedId")
-						delete(x, "savedResult")
-					}
-				}
-			}
-			scrub(a)
-			scrub(b)
+			scrubAssistantDraftReceipts(a)
+			scrubAssistantDraftReceipts(b)
 			aa, _ := json.Marshal(a)
 			bb, _ := json.Marshal(b)
 			if !bytes.Equal(aa, bb) {

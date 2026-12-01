@@ -119,7 +119,7 @@ func ConversationAsset(rel string) (allowed, rewrite bool) {
 			return true, true
 		}
 	}
-	if !strings.Contains(rel, "/") && strings.HasSuffix(rel, "-system.md") {
+	if !strings.Contains(rel, "/") && (strings.HasSuffix(rel, "-system.md") || strings.HasSuffix(rel, "-prompt.md")) {
 		return true, true
 	}
 	return false, false

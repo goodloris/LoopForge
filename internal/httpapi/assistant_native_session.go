@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,14 +47,108 @@ func assistantSharedSessionRoot(id string) string {
 	return filepath.Join(assistantConversationBase(), "shared", hex.EncodeToString(sum[:]))
 }
 
+// assistantMessageHashes identifies each prompt message of a checkpoint. A
+// stored assistant reply is hashed by what the model produced (see
+// assistantReplySemantics), not by its bytes: the host and the user keep
+// writing into stored replies after the native session saw them (draft
+// receipts, decisions, GET-time image attachments), and none of that is a
+// fork of the conversation. Known gap: attachWorkspaceDeck inserts a slides
+// block into the text of replies that mention ppt/slides; that still changes
+// the hash.
 func assistantMessageHashes(messages []assistantMessage) []string {
+	return assistantPromptMessageHashes(messages, true)
+}
+
+// assistantLegacyMessageHashes is the hash of checkpoints written before
+// assistantReplySemantics; they still identify an unchanged history.
+func assistantLegacyMessageHashes(messages []assistantMessage) []string {
+	return assistantPromptMessageHashes(messages, false)
+}
+
+func assistantPromptMessageHashes(messages []assistantMessage, semantic bool) []string {
 	hashes := make([]string, len(messages))
 	for i, message := range messages {
-		data, _ := json.Marshal(assistantPromptMessages([]assistantMessage{message})[0])
+		prompt := assistantPromptMessages([]assistantMessage{message})[0]
+		if semantic && prompt.Role == "assistant" {
+			// Attachments of a reply are output the owner's GET attaches
+			// later (materializeWorkspaceImages), together with removing the
+			// local image paths from its text; neither is a fork. Attachments
+			// of a user message are model input and stay in the hash.
+			prompt.Attachments = nil
+			prompt.Content = assistantReplySemantics(stripMediaPathsInContent(prompt.Content))
+		}
+		data, _ := json.Marshal(prompt)
 		sum := sha256.Sum256(data)
 		hashes[i] = hex.EncodeToString(sum[:])
 	}
 	return hashes
+}
+
+// Fields of a draft the model emits. Everything else in a stored draft is
+// written by the host or the user afterwards. Listing what the model wrote,
+// not what is known to change, keeps a field added later from silently
+// discarding native sessions; the cost is that a new model-visible field must
+// be added here.
+var (
+	assistantDraftModelFields    = []string{"tool", "path", "query", "body"}
+	assistantProposalModelFields = []string{"reason", "timing"}
+)
+
+// assistantReplySemantics reduces a stored reply to what the model produced:
+// the message and, per draft, its tool, path, query, body and proposal
+// reason/timing. Content that is not a reply of that shape is returned
+// unchanged, so any edit of it still counts as a fork.
+func assistantReplySemantics(content string) string {
+	dec := json.NewDecoder(strings.NewReader(content))
+	dec.UseNumber()
+	var reply map[string]any
+	if dec.Decode(&reply) != nil || reply == nil || dec.Decode(&struct{}{}) != io.EOF {
+		return content
+	}
+	message, hasMessage := reply["message"]
+	rawDrafts, hasDrafts := reply["drafts"]
+	if !hasMessage && !hasDrafts {
+		return content
+	}
+	out := map[string]any{}
+	if hasMessage {
+		out["message"] = message
+	}
+	if hasDrafts {
+		list, ok := rawDrafts.([]any)
+		if !ok {
+			return content
+		}
+		drafts := make([]any, len(list))
+		for i, item := range list {
+			draft, ok := item.(map[string]any)
+			if !ok {
+				return content
+			}
+			kept := map[string]any{}
+			for _, field := range assistantDraftModelFields {
+				if v, ok := draft[field]; ok {
+					kept[field] = v
+				}
+			}
+			if proposal, ok := draft["proposal"].(map[string]any); ok {
+				keptProposal := map[string]any{}
+				for _, field := range assistantProposalModelFields {
+					if v, ok := proposal[field]; ok {
+						keptProposal[field] = v
+					}
+				}
+				kept["proposal"] = keptProposal
+			}
+			drafts[i] = kept
+		}
+		out["drafts"] = drafts
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return content
+	}
+	return string(data)
 }
 
 func openAssistantNativeSession(req assistantRequest, saved domain.AssistantSession, user domain.User, sourceRoot string) (*assistantNativeSession, error) {
@@ -90,15 +186,21 @@ func openAssistantNativeSession(req assistantRequest, saved domain.AssistantSess
 	sum := sha256.Sum256(context)
 	contextHash := hex.EncodeToString(sum[:])
 	hashes := assistantMessageHashes(req.Messages)
+	legacy := assistantLegacyMessageHashes(req.Messages)
 	old := native.checkpoint
 	native.resume = old.SessionID != "" && old.HistoryRevision == saved.HistoryRevision && len(old.MessageHashes) <= len(hashes)
 	if native.resume {
 		for i, hash := range old.MessageHashes {
-			if hashes[i] != hash {
+			if hashes[i] != hash && legacy[i] != hash {
 				native.resume = false
+				// Say where the history diverged: the next unexplained
+				// rebuild is then a log line, not a reconstruction.
+				log.Printf("assistant native session %s: history diverged from checkpoint %s at message %d of %d (role=%s); starting a new native session", saved.ID, old.SessionID, i, len(old.MessageHashes), req.Messages[i].Role)
 				break
 			}
 		}
+	} else if old.SessionID != "" {
+		log.Printf("assistant native session %s: checkpoint %s not resumed (history revision %d->%d, checkpoint messages %d, request messages %d)", saved.ID, old.SessionID, old.HistoryRevision, saved.HistoryRevision, len(old.MessageHashes), len(hashes))
 	}
 	if !native.resume {
 		native.checkpoint = assistantNativeCheckpoint{SessionID: newAssistantSessionID(), HistoryRevision: saved.HistoryRevision, ContextHash: contextHash, Unstarted: true}

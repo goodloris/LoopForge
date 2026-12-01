@@ -40,6 +40,7 @@ func TestConversationAssetFilesAndRewrites(t *testing.T) {
 		{"current-mcp.json", true, true},
 		{"home/.zcode/cli/config.json", true, true},
 		{"codebuddy-system.md", true, true},
+		{"kiro-prompt.md", true, true},
 		{"nested/codebuddy-system.md", false, false},
 		{"home/.claude/skills", false, false},
 		{"home/.claude/projects/journal.jsonl", false, false},
