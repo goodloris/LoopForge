@@ -46,6 +46,31 @@ func TestAgentCLICommandKiroMovesOversizedPromptToFile(t *testing.T) {
 	}
 }
 
+// A read-only chat turn trusts only the read tools: the reference tells Kiro
+// to page the file with them instead of reaching for a shell it does not
+// have. Workspace and SOP turns keep the plain wording (they have a shell).
+func TestAgentCLICommandKiroReferenceWordingFollowsTools(t *testing.T) {
+	prompt := strings.Repeat("历史对话内容", 600<<10/18)
+	for name, o := range map[string]AgentCLICommandOptions{
+		"platform":  {Chat: true},
+		"workspace": {Chat: true, Workspace: true},
+		"sop":       {},
+	} {
+		dir := t.TempDir()
+		o.Prompt, o.SystemPrompt = prompt, "系统指令"
+		o.SystemPromptFile, o.LongPromptFile = filepath.Join(dir, "kiro-system.md"), filepath.Join(dir, "kiro-prompt.md")
+		argv := AgentCLICommand(AgentCLIKiro, o).Argv
+		last := argv[len(argv)-1]
+		if !strings.Contains(last, o.LongPromptFile) {
+			t.Fatalf("%s: reference does not name the file: %q", name, last)
+		}
+		readTool := strings.Contains(last, "read 工具") && strings.Contains(last, "offset/limit") && strings.Contains(last, "不要使用 shell")
+		if readTool != (name == "platform") {
+			t.Fatalf("%s: read-tool wording = %v: %q", name, readTool, last)
+		}
+	}
+}
+
 func TestAgentCLICommandKiroKeepsShortPromptOnArgv(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "kiro-prompt.md")
