@@ -56,6 +56,24 @@ func AgentCLITaskPrompt(system, systemFile, task string) string {
 	return "<system_instructions>\n" + system + "\n</system_instructions>\n\n" + task
 }
 
+// agentCLIArgvPrompt keeps Kiro CLI's prompt argument under Linux
+// MAX_ARG_STRLEN. A fresh chat session embeds the whole conversation, and an
+// oversized argv string fails with E2BIG before the CLI starts. Kiro takes
+// the prompt only as an argument, so the complete prompt goes to file (next
+// to the system prompt file, readable by the process) and argv references
+// it. A short prompt removes the file an earlier turn left.
+func agentCLIArgvPrompt(prompt, file string) string {
+	if PromptFitsArgv(len(prompt)) {
+		_ = os.Remove(file)
+		return prompt
+	}
+	if err := os.WriteFile(file, []byte(prompt), 0o600); err != nil {
+		// Keep the prompt; the start then fails with the explained E2BIG.
+		return prompt
+	}
+	return "先完整阅读并严格遵守 `" + file + "` 中的全部内容（系统指令、对话上下文与本轮任务），然后完成其中的任务。不要等待更多输入。"
+}
+
 func newAgentCLISessionID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -95,7 +113,14 @@ type AgentCLICommandOptions struct {
 	// SystemPrompt is the system prompt body; SystemPromptFile is the same
 	// text as a path the process can read.
 	SystemPrompt, SystemPromptFile string
-	Extra                          []string
+	// LongPromptFile is a path the process can read, next to
+	// SystemPromptFile. Only Kiro CLI uses it: a prompt too long for one
+	// argument is written there and referenced (agentCLIArgvPrompt); empty
+	// keeps every prompt on argv. Other CLIs ignore it; their oversized
+	// prompts are handled by StageAgentCLIConversationCommand once upstream
+	// b17639d8 is merged.
+	LongPromptFile string
+	Extra          []string
 	// Chat runs the CLI for AI 对话 on the control plane: MCP tools stay
 	// available, shell, file writes and web access do not. The MCP
 	// configuration (WriteAgentCLIMCPConfig ReadOnly) completes the policy.
@@ -134,6 +159,12 @@ func AgentCLICommand(kind string, o AgentCLICommandOptions) CommandSpec {
 	inline := !agentCLINativeSystemPrompt(kind) && !(o.Chat && kind == AgentCLIKimi)
 	if inline && !(o.Chat && resume != "") {
 		prompt = AgentCLITaskPrompt(o.SystemPrompt, o.SystemPromptFile, prompt)
+	}
+	// Headless Kiro without built-in tools cannot read the file (MCPOnly
+	// trusts no read tool, ReadRoots deny paths outside the roots), so an
+	// MCPOnly call keeps its prompt inline.
+	if kind == AgentCLIKiro && o.LongPromptFile != "" && !o.MCPOnly {
+		prompt = agentCLIArgvPrompt(prompt, o.LongPromptFile)
 	}
 	extra := append([]string{}, o.Extra...)
 	var argv []string
