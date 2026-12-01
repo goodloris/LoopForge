@@ -127,7 +127,8 @@ func assistantSystemPromptForRequest(req assistantRequest, mode string) string {
 
 // assistantDraftReceiptFields are what an approval receipt writes into a draft
 // of a stored assistant reply. sharedReceiptUpdate accepts exactly these
-// changes, and native session checkpoints ignore them (assistantMessageHashes).
+// changes. Native session checkpoints are deliberately wider: they ignore
+// every field the model did not write (assistantReplySemantics).
 var assistantDraftReceiptFields = []string{"saved", "savedId", "savedResult"}
 
 func scrubAssistantDraftReceipts(reply map[string]any) {

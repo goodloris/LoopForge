@@ -1,11 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -95,8 +98,11 @@ func TestSharedNativeSessionRebuildsAfterNonReceiptEdits(t *testing.T) {
 		"draft body": func(m []assistantMessage) []assistantMessage {
 			return withDraftChange(t, m, func(d map[string]any) { d["body"].(map[string]any)["name"] = "改名" })
 		},
-		"draft other field": func(m []assistantMessage) []assistantMessage {
-			return withDraftChange(t, m, func(d map[string]any) { d["note"] = "x" })
+		"draft path": func(m []assistantMessage) []assistantMessage {
+			return withDraftChange(t, m, func(d map[string]any) { d["path"] = map[string]any{"id": "other"} })
+		},
+		"draft query": func(m []assistantMessage) []assistantMessage {
+			return withDraftChange(t, m, func(d map[string]any) { d["query"] = map[string]any{"force": "1"} })
 		},
 		"reply message": func(m []assistantMessage) []assistantMessage {
 			out := append([]assistantMessage(nil), m...)
@@ -179,5 +185,78 @@ func TestSharedNativeSessionNonJSONAssistantContent(t *testing.T) {
 	edited[1].Content = `{"drafts": [还是不是 JSON`
 	if nativeResumes(t, saved, withNextUser(edited, "继续")) {
 		t.Fatal("an edited non-JSON assistant reply resumed the stale native session")
+	}
+}
+
+func nativeProposalHistory(t *testing.T) []assistantMessage {
+	return withDraftChange(t, nativeReceiptHistory(), func(d map[string]any) {
+		d["proposal"] = map[string]any{"reason": "整个需求适合走 SOP", "timing": "start", "expiresAt": "2026-11-27T10:00:00Z"}
+	})
+}
+
+// A history edit is only a fork when it changes what the model produced
+// (message, tool, path, query, body, proposal reason/timing). Everything the
+// host or the user writes into a stored draft afterwards (receipt, error,
+// decision, review, warnings, deadline, ...) never reaches the native session
+// and must not discard it. The set is not enumerated: any other field is
+// ignored too.
+func TestSharedNativeSessionIgnoresHostWrittenDraftFields(t *testing.T) {
+	cases := map[string]func(d map[string]any){
+		"saveError":            func(d map[string]any) { d["saveError"] = "保存失败：冲突" },
+		"decision":             func(d map[string]any) { d["decision"] = "accepted" },
+		"review":               func(d map[string]any) { d["review"] = map[string]any{"verdict": "ok"} },
+		"warnings":             func(d map[string]any) { d["warnings"] = []any{"字段将被忽略"} },
+		"auto":                 func(d map[string]any) { d["auto"] = true },
+		"expiresAt changed":    func(d map[string]any) { d["proposal"].(map[string]any)["expiresAt"] = "2026-11-27T11:00:00Z" },
+		"expiresAt cleared":    func(d map[string]any) { delete(d["proposal"].(map[string]any), "expiresAt") },
+		"unknown future field": func(d map[string]any) { d["somethingNew"] = map[string]any{"a": 1} },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_CONVERSATION_DIR", t.TempDir())
+			saved := domain.AssistantSession{ID: "native-host-" + name}
+			history := nativeProposalHistory(t)
+			commitNativeTurn(t, saved, history)
+			if !nativeResumes(t, saved, withNextUser(withDraftChange(t, history, change), "继续")) {
+				t.Fatalf("a host-written draft field (%s) discarded the native session", name)
+			}
+		})
+	}
+}
+
+func TestSharedNativeSessionRebuildsAfterProposalContentChange(t *testing.T) {
+	for name, change := range map[string]func(d map[string]any){
+		"reason": func(d map[string]any) { d["proposal"].(map[string]any)["reason"] = "改了理由" },
+		"timing": func(d map[string]any) { d["proposal"].(map[string]any)["timing"] = "end" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_CONVERSATION_DIR", t.TempDir())
+			saved := domain.AssistantSession{ID: "native-proposal-" + name}
+			history := nativeProposalHistory(t)
+			commitNativeTurn(t, saved, history)
+			if nativeResumes(t, saved, withNextUser(withDraftChange(t, history, change), "继续")) {
+				t.Fatalf("a proposal %s edit resumed the stale native session", name)
+			}
+		})
+	}
+}
+
+// An unexplained rebuild must leave a trace naming the message where the
+// history diverged.
+func TestSharedNativeSessionLogsWhereHistoryDiverged(t *testing.T) {
+	t.Setenv("AGENTFLOW_CONVERSATION_DIR", t.TempDir())
+	saved := domain.AssistantSession{ID: "native-diverge-log"}
+	history := nativeReceiptHistory()
+	commitNativeTurn(t, saved, history)
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	edited := append([]assistantMessage(nil), history...)
+	edited[2].Content = "改写的问题"
+	if nativeResumes(t, saved, withNextUser(edited, "继续")) {
+		t.Fatal("edited history resumed")
+	}
+	if got := buf.String(); !strings.Contains(got, "native-diverge-log") || !strings.Contains(got, "at message 2 of 4 (role=user)") {
+		t.Fatalf("divergence not logged with its position: %q", got)
 	}
 }
