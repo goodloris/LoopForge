@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,14 +46,49 @@ func assistantSharedSessionRoot(id string) string {
 	return filepath.Join(assistantConversationBase(), "shared", hex.EncodeToString(sum[:]))
 }
 
+// assistantMessageHashes identifies each prompt message of a checkpoint. An
+// approval receipt is the one permitted change to a stored reply
+// (sharedReceiptUpdate) and does not alter what the native session saw, so
+// assistant replies are hashed without receipt fields.
 func assistantMessageHashes(messages []assistantMessage) []string {
+	return assistantPromptMessageHashes(messages, true)
+}
+
+// assistantLegacyMessageHashes is the hash of checkpoints written before
+// receipts were ignored; they still identify an unchanged history.
+func assistantLegacyMessageHashes(messages []assistantMessage) []string {
+	return assistantPromptMessageHashes(messages, false)
+}
+
+func assistantPromptMessageHashes(messages []assistantMessage, withoutReceipts bool) []string {
 	hashes := make([]string, len(messages))
 	for i, message := range messages {
-		data, _ := json.Marshal(assistantPromptMessages([]assistantMessage{message})[0])
+		prompt := assistantPromptMessages([]assistantMessage{message})[0]
+		if withoutReceipts && prompt.Role == "assistant" {
+			prompt.Content = assistantContentWithoutReceipts(prompt.Content)
+		}
+		data, _ := json.Marshal(prompt)
 		sum := sha256.Sum256(data)
 		hashes[i] = hex.EncodeToString(sum[:])
 	}
 	return hashes
+}
+
+// assistantContentWithoutReceipts drops draft receipt fields from a JSON
+// reply; any other content is returned unchanged.
+func assistantContentWithoutReceipts(content string) string {
+	dec := json.NewDecoder(strings.NewReader(content))
+	dec.UseNumber()
+	var reply map[string]any
+	if dec.Decode(&reply) != nil || reply == nil || dec.Decode(&struct{}{}) != io.EOF {
+		return content
+	}
+	scrubAssistantDraftReceipts(reply)
+	data, err := json.Marshal(reply)
+	if err != nil {
+		return content
+	}
+	return string(data)
 }
 
 func openAssistantNativeSession(req assistantRequest, saved domain.AssistantSession, user domain.User, sourceRoot string) (*assistantNativeSession, error) {
@@ -90,11 +126,12 @@ func openAssistantNativeSession(req assistantRequest, saved domain.AssistantSess
 	sum := sha256.Sum256(context)
 	contextHash := hex.EncodeToString(sum[:])
 	hashes := assistantMessageHashes(req.Messages)
+	legacy := assistantLegacyMessageHashes(req.Messages)
 	old := native.checkpoint
 	native.resume = old.SessionID != "" && old.HistoryRevision == saved.HistoryRevision && len(old.MessageHashes) <= len(hashes)
 	if native.resume {
 		for i, hash := range old.MessageHashes {
-			if hashes[i] != hash {
+			if hashes[i] != hash && legacy[i] != hash {
 				native.resume = false
 				break
 			}
