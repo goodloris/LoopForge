@@ -195,11 +195,15 @@ func nativeProposalHistory(t *testing.T) []assistantMessage {
 }
 
 // A history edit is only a fork when it changes what the model produced
-// (message, tool, path, query, body, proposal reason/timing). Everything the
-// host or the user writes into a stored draft afterwards (receipt, error,
-// decision, review, warnings, deadline, ...) never reaches the native session
-// and must not discard it. The set is not enumerated: any other field is
-// ignored too.
+// (message, tool, path, query, body, proposal reason/timing). Fields the host
+// or the user write into a stored draft never reach the native session and
+// must not discard it. Writers that change an already stored message today:
+// the client's approval receipt (saved/savedId/savedResult, via
+// sharedReceiptUpdate) and the server's proposal decision
+// (assistant_proposals.go). saveError, review, warnings, auto and
+// proposal.expiresAt are set while the reply is created, before it is stored,
+// so they are covered here as a safeguard, not as an observed post-commit
+// edit. The set is not enumerated: any other field is ignored too.
 func TestSharedNativeSessionIgnoresHostWrittenDraftFields(t *testing.T) {
 	cases := map[string]func(d map[string]any){
 		"saveError":            func(d map[string]any) { d["saveError"] = "保存失败：冲突" },
