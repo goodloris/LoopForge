@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"agentflow/internal/domain"
 )
 
 func TestAgentCLICommandKiro(t *testing.T) {
@@ -385,6 +387,61 @@ func TestAgentCLITranslatorKiroRunError(t *testing.T) {
 	last := lines[len(lines)-1]
 	if !strings.Contains(last, `"is_error":true`) || !strings.Contains(last, "no-such-model") {
 		t.Fatalf("result: %s", last)
+	}
+}
+
+// kiroRunFinishedLines is a Kiro run that ends with runFinished carrying
+// stopReason, after one tool call, the way kiro-cli 3.4.0 reports a prompt
+// that ran out of its request budget mid-task.
+func kiroRunFinishedLines(stopReason string) []domain.TelemetryEvent {
+	var events []domain.TelemetryEvent
+	for _, raw := range []string{
+		`{"type":"runStarted","data":{"payloadSchema":"acp","acpProtocolVersion":1,"engine":"v3"}}`,
+		`{"type":"sessionUpdate","data":{"sessionId":"sess_mt","update":{"sessionUpdate":"tool_call","toolCallId":"run_command_toolu_1","title":"Run tests","rawInput":{"command":"go test ./..."}}}}`,
+		`{"type":"sessionUpdate","data":{"sessionId":"sess_mt","update":{"sessionUpdate":"tool_call_update","toolCallId":"run_command_toolu_1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}`,
+		`{"type":"sessionUpdate","data":{"sessionId":"sess_mt","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Tests pass, now updating the handler"}}}}`,
+		`{"type":"runFinished","data":{"sessionId":"sess_mt","status":"success","stopReason":"` + stopReason + `","finalText":"Tests pass, now updating the handler","finalTextTruncated":false}}`,
+	} {
+		events = append(events, domain.TelemetryEvent{Name: "process.stdout", Message: raw})
+	}
+	return events
+}
+
+func TestKiroMaxTurnRequestsReportsErrMaxTurns(t *testing.T) {
+	kiro := domain.ExecutorDefinition{Kind: AgentCLIKiro, Binary: "kiro-cli", Protocol: "stream-json"}
+	for _, tc := range []struct {
+		stopReason string
+		maxTurns   bool
+	}{{"max_turn_requests", true}, {"end_turn", false}} {
+		t.Run(tc.stopReason, func(t *testing.T) {
+			// Remote CLI runner daemon path.
+			var completed []domain.TelemetryEvent
+			observer := NewProtocolObserver(kiro, func(event domain.TelemetryEvent) {
+				if event.Name == "agent.completed" {
+					completed = append(completed, event)
+				}
+			})
+			for _, event := range kiroRunFinishedLines(tc.stopReason) {
+				observer.Handle(event)
+			}
+			observer.Finalize(true)
+			err := observer.SOPResultError()
+			if tc.maxTurns != errors.Is(err, ErrMaxTurns) || !tc.maxTurns && err != nil {
+				t.Fatalf("observer err=%v", err)
+			}
+			if len(completed) == 0 || completed[0].Attributes["stopReason"] != tc.stopReason {
+				t.Fatalf("agent.completed must carry stopReason: %+v", completed)
+			}
+			// Local ExecutorRunner path.
+			sb := &cvRProtocolSandbox{workspace: t.TempDir(), driver: "runner", lines: kiroRunFinishedLines(tc.stopReason)}
+			got, err := NewExecutorRunner().Run(context.Background(), sb, "inv", kiro, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", InvocationOptions{}, nil)
+			if tc.maxTurns != errors.Is(err, ErrMaxTurns) || !tc.maxTurns && err != nil {
+				t.Fatalf("run err=%v", err)
+			}
+			if got != "Tests pass, now updating the handler" {
+				t.Fatalf("output=%q", got)
+			}
+		})
 	}
 }
 

@@ -181,20 +181,20 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		err = nil
 	}
 	output := strings.TrimSpace(adapter.VisibleOutput())
-	if adapter.Failed() {
-		if isMaxTurnsBudget(adapter.Result(), "", nil) || isMaxTurnsBudget("", raw, err) {
-			adapter.emit(domain.TelemetryEvent{
-				Category: "lifecycle",
-				Name:     "agent.completed",
-				Phase:    "finish",
-				Level:    "warn",
-				Message:  "executor reached max turns; waiting for human retry decision",
-			})
-			if output == "" {
-				output = strings.TrimSpace(raw)
-			}
-			return clipExecutorOutput(output), ErrMaxTurns
+	if adapter.MaxTurns() || adapter.Failed() && (isMaxTurnsBudget(adapter.Result(), "", nil) || isMaxTurnsBudget("", raw, err)) {
+		adapter.emit(domain.TelemetryEvent{
+			Category: "lifecycle",
+			Name:     "agent.completed",
+			Phase:    "finish",
+			Level:    "warn",
+			Message:  "executor reached max turns; waiting for human retry decision",
+		})
+		if output == "" {
+			output = strings.TrimSpace(raw)
 		}
+		return clipExecutorOutput(output), ErrMaxTurns
+	}
+	if adapter.Failed() {
 		if output == "" {
 			output = raw
 		}
