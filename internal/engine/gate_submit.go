@@ -108,6 +108,22 @@ func applyGateResult(result *domain.GateResult, rejectTarget string) (error, str
 	}
 }
 
+// acceptSubmittedAfterMaxTurns clears a max-turns error when the agent had
+// already submitted a valid result, so the result stands. It uses
+// isMaxTurnsErr because a remote runner reports max turns only as the
+// retry-decision recovery state on a rebuilt error, without ErrMaxTurns.
+func (e *Engine) acceptSubmittedAfterMaxTurns(lang locale.Language, runID, nodeID string, iteration int, outputs nodeOutputs, submitPath string, err error) error {
+	if !isMaxTurnsErr(err) {
+		return err
+	}
+	result, readErr := readGateResultFrom(outputs, submitPath)
+	if readErr != nil || result == nil {
+		return err
+	}
+	e.observe(runID, nodeID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.max_turns", Phase: "progress", Level: "warn", Message: lang.Text("执行器在提交 submit_gate_result 后用尽对话轮次，按已提交的终态继续", "The executor reached its turn limit after calling submit_gate_result. Continuing with the submitted result."), Attributes: map[string]any{"iteration": iteration, "decision": result.Decision}})
+	return nil
+}
+
 // sessionResumePrompt is what a resumed session receives instead of the task
 // prompt it already holds, with any operator feedback for the resumed turn.
 func sessionResumePrompt(lang locale.Language, feedback string) string {

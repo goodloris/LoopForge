@@ -1266,15 +1266,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		// A CLI can run out of turns right after a successful
 		// submit_gate_result; the submitted result stands.
 		acceptSubmittedAfterMaxTurns := func(err error) error {
-			if !requiresSubmit || !errors.Is(err, runtime.ErrMaxTurns) {
+			if !requiresSubmit {
 				return err
 			}
-			result, readErr := readGateResultFrom(outputs, submitPath)
-			if readErr != nil || result == nil {
-				return err
-			}
-			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.max_turns", Phase: "progress", Level: "warn", Message: lang.Text("执行器在提交 submit_gate_result 后用尽对话轮次，按已提交的终态继续", "The executor reached its turn limit after calling submit_gate_result. Continuing with the submitted result."), Attributes: map[string]any{"iteration": iteration, "decision": result.Decision}})
-			return nil
+			return e.acceptSubmittedAfterMaxTurns(lang, runID, node.ID, iteration, outputs, submitPath, err)
 		}
 		err = acceptSubmittedAfterMaxTurns(err)
 		if errors.Is(err, preview.ErrNoFrontendRepositories) {
