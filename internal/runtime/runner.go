@@ -73,6 +73,12 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		if id := strings.TrimSpace(options.ResumeSessionID); id != "" && strings.Contains(agent.Prompt, "[[mock:session=lost]]") {
 			return fmt.Sprintf("{\"type\":\"error\",\"error\":\"No conversation found with session ID: %s\"}", id), nil
 		}
+		// [[mock:turns=exhausted]] runs out of turns before it submits;
+		// [[mock:turns=exhausted-after-submit]] submits, then runs out.
+		turns := mockDirective(agent.Prompt, "turns")
+		if err == nil && turns == "exhausted" {
+			return result, ErrMaxTurns
+		}
 		if err == nil && mockShouldSubmitGate(sb.Workspace(), agent, options) {
 			if writeErr := writeMockGateResult(sb.Workspace(), options.GateResultPath, agent); writeErr != nil {
 				return result, writeErr
@@ -84,6 +90,9 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 					sessionID = "mock-" + agent.ID
 				}
 				sink(domain.TelemetryEvent{Category: "tool", Name: "tool.call", Phase: "finish", Message: "submit_gate_result 完成", SessionID: sessionID, Tool: &domain.ToolObservation{Name: "submit_gate_result", Operation: "tool.result", Success: &success}})
+			}
+			if turns == "exhausted-after-submit" {
+				return result, ErrMaxTurns
 			}
 		}
 		return result, err
@@ -181,8 +190,10 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		err = nil
 	}
 	output := strings.TrimSpace(adapter.VisibleOutput())
-	if adapter.Failed() {
-		if isMaxTurnsBudget(adapter.Result(), "", nil) || isMaxTurnsBudget("", raw, err) {
+	if adapter.MaxTurns() || adapter.Failed() && (isMaxTurnsBudget(adapter.Result(), "", nil) || isMaxTurnsBudget("", raw, err)) {
+		if !adapter.MaxTurns() {
+			// A structured stop reason already ended the stream with a warn
+			// agent.completed; text-detected max turns get theirs here.
 			adapter.emit(domain.TelemetryEvent{
 				Category: "lifecycle",
 				Name:     "agent.completed",
@@ -190,11 +201,13 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 				Level:    "warn",
 				Message:  "executor reached max turns; waiting for human retry decision",
 			})
-			if output == "" {
-				output = strings.TrimSpace(raw)
-			}
-			return clipExecutorOutput(output), ErrMaxTurns
 		}
+		if output == "" {
+			output = strings.TrimSpace(raw)
+		}
+		return clipExecutorOutput(output), ErrMaxTurns
+	}
+	if adapter.Failed() {
 		if output == "" {
 			output = raw
 		}
