@@ -72,6 +72,37 @@ func TestSubmitGateRetryInstructionCoversCursor(t *testing.T) {
 	}
 }
 
+// A session cut off mid-task (for example by a CLI's per-prompt request
+// budget) is resumed to submit its result; the retry must keep the resume
+// prompt and operator feedback and let the agent finish unfinished work.
+func TestSubmitGateRetryKeepsResumePromptAndAllowsFinishingWork(t *testing.T) {
+	t.Parallel()
+	zh := appendSubmitGateInstruction(locale.Chinese, sessionResumePrompt(locale.Chinese, "先补完单元测试"), "implement", true)
+	for _, want := range []string{"请从刚才中断的位置继续执行。", "操作员补充了以下信息", "先补完单元测试", "如果任务已经完成，不要重做任何工作，立刻提交结果", "继续完成剩余未完成的工作", "mcp__agentflow-gate__submit_gate_result", "actionRequired", "route"} {
+		if !strings.Contains(zh, want) {
+			t.Fatalf("zh retry prompt missing %q:\n%s", want, zh)
+		}
+	}
+	if strings.Contains(zh, "不要重复执行任务") {
+		t.Fatalf("zh retry prompt still forbids finishing the task:\n%s", zh)
+	}
+	if !strings.HasPrefix(zh, "请从刚才中断的位置继续执行。") {
+		t.Fatalf("zh retry prompt must start with the resume prompt:\n%s", zh)
+	}
+	en := appendSubmitGateInstruction(locale.English, sessionResumePrompt(locale.English, "add the missing tests"), "implement", true)
+	for _, want := range []string{"Resume from where you stopped.", "add the missing tests", "If the task is already complete, do not redo any work", "continue the remaining unfinished work", "mcp__agentflow-gate__submit_gate_result"} {
+		if !strings.Contains(en, want) {
+			t.Fatalf("en retry prompt missing %q:\n%s", want, en)
+		}
+	}
+	if strings.Contains(en, "Resume only to submit") {
+		t.Fatalf("en retry prompt still forbids finishing the task:\n%s", en)
+	}
+	if got := appendSubmitGateInstruction(locale.Chinese, "", "", true); !strings.HasPrefix(got, "# 提交节点结果") {
+		t.Fatalf("empty prompt retry:\n%s", got)
+	}
+}
+
 func TestEnglishGateInstructionSupportsRetryAndRework(t *testing.T) {
 	t.Parallel()
 	for _, retry := range []bool{false, true} {

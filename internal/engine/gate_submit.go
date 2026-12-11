@@ -108,12 +108,33 @@ func applyGateResult(result *domain.GateResult, rejectTarget string) (error, str
 	}
 }
 
+// sessionResumePrompt is what a resumed session receives instead of the task
+// prompt it already holds, with any operator feedback for the resumed turn.
+func sessionResumePrompt(lang locale.Language, feedback string) string {
+	prompt := lang.Text("请从刚才中断的位置继续执行。", "Resume from where you stopped. Use English for progress and results.")
+	if feedback != "" {
+		prompt += lang.Text("\n\n操作员补充了以下信息，请结合它继续：\n\n", "\n\nContinue using the operator’s additional information:\n\n") + feedback
+	}
+	return prompt
+}
+
+// appendRetrySubmitInstruction keeps the resume prompt (and any operator
+// feedback in it): a session cut off mid-task must still finish its work
+// before it submits.
+func appendRetrySubmitInstruction(prompt, instruction string) string {
+	prompt = strings.TrimRight(prompt, "\n")
+	if strings.TrimSpace(prompt) == "" {
+		return instruction
+	}
+	return prompt + "\n\n" + instruction
+}
+
 func appendSubmitGateInstruction(lang locale.Language, prompt, rejectTarget string, retry bool) string {
 	if lang == locale.English {
 		const tool = "Call submit_gate_result from the agentflow-gate MCP server. The tool may be listed as mcp__agentflow-gate__submit_gate_result, agentflow-gate_submit_gate_result, or agentflow-gate-submit_gate_result. If necessary, list the server's tools to locate it. Some CLIs load MCP configuration from HOME."
 		if retry {
-			return "The node has no valid terminal result. Resume only to submit the result. " + tool +
-				" Submit pass, rework, fail, or human with a specific reason in English. For human, also describe the required decision in actionRequired. For pass or human, include route labels if applicable. The node completes when the call succeeds."
+			return appendRetrySubmitInstruction(prompt, "# Submit the node result\n\nThe node has no valid terminal result yet. Check the actual progress in the workspace first. If the task is already complete, do not redo any work; submit the result immediately. If the previous session was interrupted before the task was finished, continue the remaining unfinished work from where it stopped, without repeating completed work, and then submit the result. "+tool+
+				" Submit pass, rework, fail, or human with a specific reason in English. For human, also describe the required decision in actionRequired. For pass or human, include route labels if applicable. The node completes only when the call succeeds.")
 		}
 		rework := "- rework: unavailable because this node has no rework target. Choose fail if the run must stop."
 		if strings.TrimSpace(rejectTarget) != "" {
@@ -133,7 +154,7 @@ Base the decision on what actually happened. Provide a factual reason in English
 `, tool, rework)
 	}
 	if retry {
-		return "刚才没有收到有效的节点终态。不要重复执行任务，也不要只输出文字；请立刻调用 MCP 服务 agentflow-gate 的工具 submit_gate_result（不同 CLI 中可能带服务前缀，如 mcp__agentflow-gate__submit_gate_result、agentflow-gate_submit_gate_result 或 Cursor 中的 agentflow-gate-submit_gate_result），提交 pass、rework、fail 或 human 之一以及具体 reason。选择 pass 或 human 时可在 route 中提交路由标签。选择 human 时还必须填写 actionRequired，明确需要人工确认什么。工具列表里没直接看到时，先列出 MCP 服务 agentflow-gate 的工具再调用；不要根据进程命令行有没有 --mcp-config 判断工具是否存在，部分 CLI 从 HOME 下的配置文件加载 MCP。只有工具调用成功才算完成本节点。"
+		return appendRetrySubmitInstruction(prompt, "# 提交节点结果\n\n刚才没有收到有效的节点终态。请先检查工作区中的实际进度：如果任务已经完成，不要重做任何工作，立刻提交结果；如果上一次会话在任务完成前被中断，请从中断处继续完成剩余未完成的工作（不要重复已完成的部分），完成后再提交结果。不要只输出文字；请调用 MCP 服务 agentflow-gate 的工具 submit_gate_result（不同 CLI 中可能带服务前缀，如 mcp__agentflow-gate__submit_gate_result、agentflow-gate_submit_gate_result 或 Cursor 中的 agentflow-gate-submit_gate_result），提交 pass、rework、fail 或 human 之一以及具体 reason。选择 pass 或 human 时可在 route 中提交路由标签。选择 human 时还必须填写 actionRequired，明确需要人工确认什么。工具列表里没直接看到时，先列出 MCP 服务 agentflow-gate 的工具再调用；不要根据进程命令行有没有 --mcp-config 判断工具是否存在，部分 CLI 从 HOME 下的配置文件加载 MCP。只有工具调用成功才算完成本节点。")
 	}
 	reworkInstruction := "- rework：存在应由上游节点返工的问题；平台会自动打回该节点；"
 	if strings.TrimSpace(rejectTarget) == "" {
