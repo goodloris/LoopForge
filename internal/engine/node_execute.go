@@ -1263,6 +1263,20 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if e.dropLostCLISession(lang, runID, node.ID, output, err) {
 			output, err = runOnce("")
 		}
+		// A CLI can run out of turns right after a successful
+		// submit_gate_result; the submitted result stands.
+		acceptSubmittedAfterMaxTurns := func(err error) error {
+			if !requiresSubmit || !errors.Is(err, runtime.ErrMaxTurns) {
+				return err
+			}
+			result, readErr := readGateResultFrom(outputs, submitPath)
+			if readErr != nil || result == nil {
+				return err
+			}
+			e.observe(runID, node.ID, domain.TelemetryEvent{Category: "verification", Name: "gate.submit.max_turns", Phase: "progress", Level: "warn", Message: lang.Text("执行器在提交 submit_gate_result 后用尽对话轮次，按已提交的终态继续", "The executor reached its turn limit after calling submit_gate_result. Continuing with the submitted result."), Attributes: map[string]any{"iteration": iteration, "decision": result.Decision}})
+			return nil
+		}
+		err = acceptSubmittedAfterMaxTurns(err)
 		if errors.Is(err, preview.ErrNoFrontendRepositories) {
 			e.completeSkippedPreviewBuild(runID, node, executionGeneration, executionAttempt, current, err.Error())
 			return
@@ -1299,6 +1313,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					} else if err == nil && domain.HasKnowledgeCitationMarkers(prevOutput) && !domain.HasKnowledgeCitationMarkers(output) {
 						output = prevOutput
 					}
+					err = acceptSubmittedAfterMaxTurns(err)
 					if err == nil {
 						submitted, err = readGateResultFrom(outputs, submitPath)
 						if err != nil {

@@ -408,7 +408,12 @@ func (a *protocolAdapter) handleClaudeStream(raw map[string]any) {
 		result := stringValue(raw["result"])
 		failed, _ := raw["is_error"].(bool)
 		stopReason := stringValue(raw["stop_reason"])
-		if stopReason == "max_turn_requests" {
+		// Kiro CLI reports a prompt that ran out of its request budget as a
+		// successful run with stopReason max_turn_requests. A failed status
+		// keeps the ordinary failure path, and other CLIs' stop_reason is
+		// only telemetry.
+		maxTurns := stopReason == "max_turn_requests" && a.ex.Kind == AgentCLIKiro && !failed
+		if maxTurns {
 			a.mu.Lock()
 			a.maxTurns = true
 			a.mu.Unlock()
@@ -424,6 +429,11 @@ func (a *protocolAdapter) handleClaudeStream(raw map[string]any) {
 		completed := domain.TelemetryEvent{Category: "lifecycle", Name: "agent.completed", Phase: "finish", Message: result, SessionID: sessionID}
 		if stopReason != "" {
 			completed.Attributes = map[string]any{"stopReason": stopReason}
+		}
+		if maxTurns {
+			// The one terminal event of this invocation; ExecutorRunner.Run
+			// does not add its own max-turns completion after it.
+			completed.Level = "warn"
 		}
 		a.emit(completed)
 		if stream := a.codeBuddyStream; stream != nil {
