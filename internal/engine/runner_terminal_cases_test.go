@@ -3,11 +3,13 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
 	"agentflow/internal/runtime"
 )
 
@@ -200,5 +202,71 @@ func TestRunnerAlignTerminalResults(t *testing.T) {
 				t.Fatalf("err=%v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A remote runner reports max turns only as RecoveryState
+// retry_decision_required on a failed task; the control plane rebuilds the
+// error without runtime.ErrMaxTurns. A gate result the agent submitted
+// before it ran out of turns must still stand, on the first execution and on
+// the missing-result retry, while no submission keeps the retry decision.
+func TestRunnerMaxTurnsAfterSubmitKeepsReportedGateResult(t *testing.T) {
+	e, _ := cvEEngine(t)
+	cvERunner(t, e, "runner-turns", domain.RunnerStatusOnline, "kiro")
+	gatePath := gateResultPath("implement", 1)
+	var next *domain.RunnerTaskOutputs
+	e.SetRunnerDispatchNotify(func(string) {
+		for _, task := range e.repo.RunnerTasks() {
+			if task.Status != domain.RunnerTaskQueued {
+				continue
+			}
+			// What daemon.executeProcess reports for an ErrMaxTurns exit.
+			task.Status, task.Error, task.Attempt, task.Outputs = domain.RunnerTaskFailed, "executor reached max turns", 1, next
+			task.UpdatedAt = time.Now().UTC()
+			payload, err := json.Marshal(task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.repo.DB.Table("runner_tasks").Where("id = ?", task.ID).Updates(map[string]any{
+				"status": task.Status, "payload": payload, "updated_at": task.UpdatedAt,
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	sb := &runEnvironment{sandbox: &cvESandbox{id: "sb", workspace: t.TempDir()}}
+	run := cvERunnerRun("runner-max-turns", "runner-turns")
+	node := domain.WorkflowNode{ID: "implement", Type: "agent"}
+	ex := domain.ExecutorDefinition{Kind: "kiro"}
+	dispatch := func(outputs *domain.RunnerTaskOutputs, resume string) (*reportedOutputs, error) {
+		t.Helper()
+		next = outputs
+		reported := sb.beginReportedOutputs(node.ID, nil)
+		_, err := e.dispatchRunnerTask(context.Background(), "runner-turns", run, node, sb, sb.Workspace(), ex, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: gatePath, ResumeSessionID: resume, DisableBrowser: true}, func(domain.TelemetryEvent) {})
+		if errors.Is(err, runtime.ErrMaxTurns) || domain.RunRecoveryForError(err) != domain.RunRecoveryRetryDecision {
+			t.Fatalf("runner max turns error=%v recovery=%q; want a rebuilt retry-decision error", err, domain.RunRecoveryForError(err))
+		}
+		return reported, err
+	}
+	submitted := map[string]string{gatePath: `{"decision":"pass","reason":"done before the budget ran out"}`}
+
+	// First execution: submitted, then ran out of turns.
+	reported, err := dispatch(&domain.RunnerTaskOutputs{RecoveryState: domain.RunRecoveryRetryDecision, Files: submitted, FreshOutputFiles: []string{gatePath}}, "")
+	if got := e.acceptSubmittedAfterMaxTurns(locale.Chinese, run.ID, node.ID, 1, reported, gatePath, err); got != nil {
+		t.Fatalf("submitted result rejected on first execution: %v", got)
+	}
+
+	// First execution without a submission keeps the retry decision
+	// (waiting_approval); the missing-result retry then submits and runs out.
+	reported, err = dispatch(&domain.RunnerTaskOutputs{RecoveryState: domain.RunRecoveryRetryDecision}, "")
+	if got := e.acceptSubmittedAfterMaxTurns(locale.Chinese, run.ID, node.ID, 1, reported, gatePath, err); got != err || domain.RunRecoveryForError(got) != domain.RunRecoveryRetryDecision {
+		t.Fatalf("no submission must keep the retry decision, got %v", got)
+	}
+	reported, err = dispatch(&domain.RunnerTaskOutputs{RecoveryState: domain.RunRecoveryRetryDecision, Files: submitted, FreshOutputFiles: []string{gatePath}}, "sess-1")
+	if got := e.acceptSubmittedAfterMaxTurns(locale.Chinese, run.ID, node.ID, 1, reported, gatePath, err); got != nil {
+		t.Fatalf("submitted result rejected on the missing-result retry: %v", got)
+	}
+	if result, readErr := readGateResultFrom(reported, gatePath); readErr != nil || result == nil || result.Decision != "pass" {
+		t.Fatalf("reported gate result=%+v err=%v", result, readErr)
 	}
 }

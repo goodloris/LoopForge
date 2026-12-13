@@ -24,7 +24,10 @@ type ClaudeStream struct {
 	credits  float64
 	// turnCredits is the invocation's share when credits is a session total.
 	turnCredits float64
-	done        bool
+	// stopReason is the CLI's own reason for ending the turn (ACP
+	// stopReason); it travels as the result's stop_reason.
+	stopReason string
+	done       bool
 }
 
 func (s *ClaudeStream) line(v map[string]any) string {
@@ -146,6 +149,9 @@ func (s *ClaudeStream) SetCredits(credits float64) { s.credits = credits }
 // session total (Kiro CLI); it travels as usage.turn_credits.
 func (s *ClaudeStream) SetTurnCredits(credits float64) { s.turnCredits = credits }
 
+// SetStopReason records why the CLI ended the turn, for the result frame.
+func (s *ClaudeStream) SetStopReason(reason string) { s.stopReason = reason }
+
 // Result ends the turn once; an empty text falls back to LastText.
 func (s *ClaudeStream) Result(text string, failed bool) []string {
 	if s.done {
@@ -160,6 +166,9 @@ func (s *ClaudeStream) Result(text string, failed bool) []string {
 		subtype = "error"
 	}
 	event := map[string]any{"type": "result", "subtype": subtype, "is_error": failed, "result": text}
+	if s.stopReason != "" {
+		event["stop_reason"] = s.stopReason
+	}
 	if s.usage != nil || s.credits > 0 {
 		usage := map[string]any{}
 		for key, value := range s.usage {

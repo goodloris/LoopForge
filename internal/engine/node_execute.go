@@ -1112,10 +1112,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				prompt += "\n\n" + strings.ReplaceAll(template, "{{feedback}}", feedback)
 			}
 			if resumeSessionID != "" {
-				prompt = lang.Text("请从刚才中断的位置继续执行。", "Resume from where you stopped. Use English for progress and results.")
-				if resumeFeedback != "" {
-					prompt += lang.Text("\n\n操作员补充了以下信息，请结合它继续：\n\n", "\n\nContinue using the operator’s additional information:\n\n") + resumeFeedback
-				}
+				prompt = sessionResumePrompt(lang, resumeFeedback)
 			}
 			if requiresSubmit {
 				prompt = appendSubmitGateInstruction(lang, prompt, node.RejectTo, feedback == gateMissingRetryMarker)
@@ -1266,6 +1263,15 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		if e.dropLostCLISession(lang, runID, node.ID, output, err) {
 			output, err = runOnce("")
 		}
+		// A CLI can run out of turns right after a successful
+		// submit_gate_result; the submitted result stands.
+		acceptSubmittedAfterMaxTurns := func(err error) error {
+			if !requiresSubmit {
+				return err
+			}
+			return e.acceptSubmittedAfterMaxTurns(lang, runID, node.ID, iteration, outputs, submitPath, err)
+		}
+		err = acceptSubmittedAfterMaxTurns(err)
 		if errors.Is(err, preview.ErrNoFrontendRepositories) {
 			e.completeSkippedPreviewBuild(runID, node, executionGeneration, executionAttempt, current, err.Error())
 			return
@@ -1302,6 +1308,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					} else if err == nil && domain.HasKnowledgeCitationMarkers(prevOutput) && !domain.HasKnowledgeCitationMarkers(output) {
 						output = prevOutput
 					}
+					err = acceptSubmittedAfterMaxTurns(err)
 					if err == nil {
 						submitted, err = readGateResultFrom(outputs, submitPath)
 						if err != nil {

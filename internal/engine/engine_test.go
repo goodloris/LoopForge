@@ -1797,6 +1797,62 @@ func TestSubmitGateResumesSessionWhenResultIsMissing(t *testing.T) {
 	}
 }
 
+// A CLI that runs out of turns after a successful submit_gate_result keeps
+// the submitted result; without one the node waits for a retry decision.
+func TestMaxTurnsAfterSubmitGateKeepsSubmittedResult(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		turns, wantRun, wantNode string
+		accepted                 bool
+	}{
+		{"exhausted-after-submit", "succeeded", "succeeded", true},
+		{"exhausted", "waiting", "waiting_approval", false},
+	} {
+		t.Run(tc.turns, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			s, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.Close)
+			if err := s.PutAgent(domain.AgentDefinition{ID: "turns-agent", Name: "turns-agent", ExecutorID: "mock", Prompt: "[[mock:turns=" + tc.turns + "]]"}); err != nil {
+				t.Fatal(err)
+			}
+			wf := domain.WorkflowDefinition{
+				ID: "turns-lab", Name: "turns lab", SandboxProfileID: "test-native",
+				Nodes: []domain.WorkflowNode{{ID: "implement", Name: "implement", Type: "agent", AgentID: "turns-agent", ExecutorID: "mock", MaxAttempts: 1}},
+			}
+			if err := s.PutWorkflow(wf); err != nil {
+				t.Fatal(err)
+			}
+			e := New(s, runtime.NewManager(filepath.Join(dir, "workspaces")))
+			run, err := e.Start(wf.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, s, run.ID, tc.wantRun)
+			current, _ := s.Run(run.ID)
+			node := current.Nodes["implement"]
+			if node.Status != tc.wantNode {
+				t.Fatalf("node status=%q error=%q", node.Status, node.Error)
+			}
+			if tc.accepted && (node.GateResult == nil || node.GateResult.Decision != "pass") {
+				t.Fatalf("gate result=%+v", node.GateResult)
+			}
+			accepted := false
+			for _, event := range current.Telemetry {
+				if event.Name == "gate.submit.max_turns" {
+					accepted = true
+				}
+			}
+			if accepted != tc.accepted {
+				t.Fatalf("gate.submit.max_turns observed=%v, want %v", accepted, tc.accepted)
+			}
+		})
+	}
+}
+
 func TestInvalidSubmitGatePersistsMissingResultRecovery(t *testing.T) {
 	t.Parallel()
 	s, err := repo.OpenTest()

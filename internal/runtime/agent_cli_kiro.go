@@ -174,6 +174,10 @@ func (k *kiroStream) translate(s *ClaudeStream, raw map[string]any) []string {
 		}
 	case "runFinished":
 		out = append(out, k.flush(s)...)
+		// A success with stopReason max_turn_requests ran out of its
+		// per-prompt request budget mid-task; the protocol adapter reads
+		// stop_reason and reports ErrMaxTurns.
+		s.SetStopReason(stringValue(data["stopReason"]))
 		failed := stringValue(data["status"]) != "success"
 		text := stringValue(data["finalText"])
 		if failed && text == "" {
