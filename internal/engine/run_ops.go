@@ -863,6 +863,15 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 			if err != nil {
 				return err
 			}
+			// acquireLease reloads the run, which drops the resume applied
+			// above (status, pause flag). Apply it again to the leased run.
+			resumed, err = resumeUnpausedGraph(&r)
+			if err != nil {
+				return err
+			}
+			if !resumed {
+				return fmt.Errorf("paused node not found")
+			}
 		}
 		message := "人工确认直接继续运行"
 		if r.IsWorkspace() && r.Status == "waiting" {
