@@ -145,7 +145,7 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 	// queue them if a runner cannot take several deploys at once.
 	for _, claim := range claims {
 		go func(claim composePreviewClaim) {
-			if _, err := e.completeComposePreview(context.Background(), owner, cfg, runner, claim, composeFile); err != nil {
+			if _, err := e.completeComposePreview(context.Background(), owner, cfg, runner, claim); err != nil {
 				log.Printf("conversation %s preview %s: %v", req.ConversationID, claim.Env.ID, err)
 			}
 		}(claim)
@@ -175,12 +175,13 @@ func (e PreviewBranchChoiceError) Error() string {
 
 // conversationPushedTargets maps the agent's clones in the workspace to the
 // project's repositories by remote and picks the branch to publish for each:
-// req.Branch when given; else the branch each clone has checked out, when it
-// is not the default branch and the remote tip equals the checked-out
-// commit; only when the clones sit on the default branch or a detached HEAD,
-// a remote branch whose tip is a local branch head. The default branch (the
-// remote HEAD, else the registered one) is never picked by itself. Several
-// candidates return PreviewBranchChoiceError. The caller holds the lease.
+// req.Branch (or req.Branches) when given; else the branch each clone has
+// checked out, whichever it is (the default branch included), once the
+// remote tip equals the checked-out commit; only for a detached HEAD, a
+// remote branch whose tip is that commit, else one whose tip is a local
+// branch head. Several candidates return PreviewBranchChoiceError. The code
+// always comes from the remote: an unpushed checkout is skipped with a reason.
+// The caller holds the lease.
 func (e *Engine) conversationPushedTargets(ctx context.Context, owner composePreviewOwner, run domain.Run, req ConversationPreviewRequest) ([]composePreviewTarget, []string, error) {
 	if req.Checkouts == nil {
 		return nil, nil, errors.New("无法读取工作区里的代码仓库")
@@ -197,7 +198,7 @@ func (e *Engine) conversationPushedTargets(ctx context.Context, owner composePre
 		if len(clones) == 0 {
 			continue
 		}
-		branches, defaultBranch, err := e.remoteBranchTips(ctx, owner.UserID, rc)
+		branches, _, err := e.remoteBranchTips(ctx, owner.UserID, rc)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s：读取远端分支失败：%w", rc.Name, err)
 		}
@@ -213,19 +214,13 @@ func (e *Engine) conversationPushedTargets(ctx context.Context, owner composePre
 			}
 			continue
 		}
-		// The remote HEAD is the default branch; the registered values
-		// are only a fallback (registration defaults them to main).
-		excluded := map[string]bool{defaultBranch: true}
-		if defaultBranch == "" {
-			excluded = map[string]bool{rc.DefaultBranch: true, rc.BaseBranch: true}
-		}
-		picked, unpushed := pickCheckedOutBranches(clones, branches, excluded)
+		picked, unpushed := pickCheckedOutBranches(clones, branches)
 		if len(picked) == 0 && len(unpushed) > 0 {
 			skipped = append(skipped, e.skipComposePreview(owner, rc, "当前分支 "+strings.Join(unpushed, "、")+" 的最新提交还没推送到远端，请先推送"))
 			continue
 		}
 		if len(picked) == 0 {
-			picked = pickPushedHeads(clones, branches, excluded)
+			picked = pickDetachedBranches(clones, branches)
 		}
 		switch len(picked) {
 		case 0:
@@ -245,13 +240,14 @@ func (e *Engine) conversationPushedTargets(ctx context.Context, owner composePre
 	return targets, skipped, nil
 }
 
-// pickCheckedOutBranches returns the non-default branches the clones have
-// checked out whose remote tip is the checked-out commit, and those whose
-// remote tip differs (not pushed, or no remote branch yet).
-func pickCheckedOutBranches(clones []gitwork.Checkout, tips map[string]string, excluded map[string]bool) (picked, unpushed []string) {
+// pickCheckedOutBranches returns the branches the clones have checked out
+// whose remote tip is the checked-out commit, and those whose remote tip
+// differs (not pushed, or no remote branch yet). Any branch counts, the
+// default branch too.
+func pickCheckedOutBranches(clones []gitwork.Checkout, tips map[string]string) (picked, unpushed []string) {
 	for _, clone := range clones {
 		branch := strings.TrimSpace(clone.HeadBranch)
-		if branch == "" || excluded[branch] || clone.HeadCommit == "" {
+		if branch == "" || clone.HeadCommit == "" {
 			continue
 		}
 		if tips[branch] == clone.HeadCommit {
@@ -265,23 +261,33 @@ func pickCheckedOutBranches(clones []gitwork.Checkout, tips map[string]string, e
 	return slices.Compact(picked), slices.Compact(unpushed)
 }
 
-// pickPushedHeads returns the non-default remote branches whose tip is a
-// local branch head of one of the clones.
-func pickPushedHeads(clones []gitwork.Checkout, tips map[string]string, excluded map[string]bool) []string {
-	heads := map[string]bool{}
+// pickDetachedBranches is for clones without a checked-out branch (detached
+// HEAD, or an older runner that does not report it): the remote branches
+// whose tip is a checked-out commit, else those whose tip is a local branch
+// head of one of the clones.
+func pickDetachedBranches(clones []gitwork.Checkout, tips map[string]string) []string {
+	current, heads := map[string]bool{}, map[string]bool{}
 	for _, clone := range clones {
+		if strings.TrimSpace(clone.HeadBranch) == "" && clone.HeadCommit != "" {
+			current[clone.HeadCommit] = true
+		}
 		for _, head := range clone.Heads {
 			heads[head] = true
 		}
 	}
-	var picked []string
-	for branch, sha := range tips {
-		if heads[sha] && !excluded[branch] {
-			picked = append(picked, branch)
+	for _, want := range []map[string]bool{current, heads} {
+		var picked []string
+		for branch, sha := range tips {
+			if want[sha] {
+				picked = append(picked, branch)
+			}
+		}
+		if len(picked) > 0 {
+			slices.Sort(picked)
+			return picked
 		}
 	}
-	slices.Sort(picked)
-	return picked
+	return nil
 }
 
 // checkoutsFor returns the checkouts with a remote that is cloneURL.

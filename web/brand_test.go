@@ -11,7 +11,7 @@ import (
 
 // The product is Loopool. "LoopForge" survives only in internal identifiers
 // (LoopForgeGitSSH globals, loopforge.* storage keys, LOOPFORGE_* env, the
-// ghcr image and .loopforge/verify) and in links to the upstream repository
+// ghcr image and the legacy .loopforge/ repository files) and in links to the upstream repository
 // (github.com/.../LoopForge), never as a word a user can read in the console
 // or chat UI. The leading [^/…] drops repo-path URLs; the trailing [^…] drops
 // longer identifiers such as LoopForgeGitSSHHost; case keeps lowercase

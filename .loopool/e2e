@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # LoopForge acceptance E2E against an already running instance.
 #
-#   .loopforge/e2e [BASE_URL]
-#   E2E_ADMIN_PASSWORD_FILE=.local/admin-password .loopforge/e2e http://127.0.0.1:18090
-#   E2E_ALLOW_SHARED_TARGET=1 E2E_BASE_URL=https://preview.example E2E_ADMIN_PASSWORD=... .loopforge/e2e
+#   .loopool/e2e [BASE_URL]
+#   E2E_ADMIN_PASSWORD_FILE=.local/admin-password .loopool/e2e http://127.0.0.1:18090
+#   E2E_ALLOW_SHARED_TARGET=1 E2E_BASE_URL=https://preview.example E2E_ADMIN_PASSWORD=... .loopool/e2e
 #
-# Like .loopforge/verify it treats the current directory as the repository
+# Like .loopool/verify it treats the current directory as the repository
 # root (the SOP copies it to /tmp and runs it from the checkout), never
 # dirname "$0". Only the exit code matters: non-zero means failure.
 #

@@ -25,6 +25,7 @@ import (
 //	g.PUT("/api/runners/:id/preview-host", h.set)
 //	g.DELETE("/api/runners/:id/preview-host", h.clear)
 //	g.POST("/api/runners/:id/preview-host/rotate-secret", h.rotate)
+//	g.PUT("/api/runners/:id/preview-host/public", h.setPublic)
 //	g.GET("/runners/self/preview-config", h.selfConfig)   (runner session)
 type previewHostHandlers struct {
 	*deps
@@ -34,18 +35,22 @@ type previewHostHandlers struct {
 type previewHostView struct {
 	// Source is env (AGENTFLOW_COMPOSE_PREVIEW_*, the page cannot change it),
 	// settings (chosen on the 执行机器 page) or empty (not configured).
-	Source           string         `json:"source"`
-	Enabled          bool           `json:"enabled"`
-	Problem          string         `json:"problem,omitempty"`
-	RunnerID         string         `json:"runnerId,omitempty"`
-	Runner           *domain.Runner `json:"runner,omitempty"`
-	BaseURL          string         `json:"baseUrl,omitempty"`
-	SecretSet        bool           `json:"secretSet"`
-	Version          int64          `json:"version"`
-	UpdatedAt        *time.Time     `json:"updatedAt,omitempty"`
-	CanManage        bool           `json:"canManage"`
-	MinRunnerVersion string         `json:"minRunnerVersion"`
-	LiveEnvironments int            `json:"liveEnvironments,omitempty"`
+	Source    string         `json:"source"`
+	Enabled   bool           `json:"enabled"`
+	Problem   string         `json:"problem,omitempty"`
+	RunnerID  string         `json:"runnerId,omitempty"`
+	Runner    *domain.Runner `json:"runner,omitempty"`
+	BaseURL   string         `json:"baseUrl,omitempty"`
+	SecretSet bool           `json:"secretSet"`
+	// Public is the public access switch; PublicActive says the preview
+	// host applies it, so preview URLs open directly.
+	Public           bool       `json:"public"`
+	PublicActive     bool       `json:"publicActive"`
+	Version          int64      `json:"version"`
+	UpdatedAt        *time.Time `json:"updatedAt,omitempty"`
+	CanManage        bool       `json:"canManage"`
+	MinRunnerVersion string     `json:"minRunnerVersion"`
+	LiveEnvironments int        `json:"liveEnvironments,omitempty"`
 }
 
 func (h *previewHostHandlers) view(c *gin.Context) previewHostView {
@@ -54,7 +59,7 @@ func (h *previewHostHandlers) view(c *gin.Context) previewHostView {
 	admin := !authRequired() || h.isPlatformAdmin(c.Request)
 	v := previewHostView{
 		Source: cfg.Source, Enabled: problem == "", Problem: problem, RunnerID: cfg.RunnerID, BaseURL: cfg.BaseURL,
-		SecretSet: len(cfg.Secret) > 0, Version: cfg.Version, MinRunnerVersion: domain.RunnerVersionComposePreview,
+		SecretSet: len(cfg.Secret) > 0, Version: cfg.Version, Public: cfg.Public, MinRunnerVersion: domain.RunnerVersionComposePreview,
 		CanManage: cfg.Source != engine.ComposePreviewSourceEnv && admin,
 	}
 	if cfg.Source == engine.ComposePreviewSourceSettings {
@@ -63,6 +68,7 @@ func (h *previewHostHandlers) view(c *gin.Context) previewHostView {
 		}
 	}
 	if runner, ok := h.repo.Runner(cfg.RunnerID); ok && cfg.RunnerID != "" {
+		v.PublicActive = problem == "" && cfg.PublicOn(runner)
 		public := previewHostPublicRunner(domain.PublicRunner(runner), admin)
 		v.Runner = &public
 	}
@@ -237,6 +243,30 @@ func (h *previewHostHandlers) rotate(c *gin.Context) {
 		return
 	}
 	if _, err := h.repo.RotateComposePreviewSecret(strings.TrimSpace(c.Param("id")), secret, h.actorID(c), immediate); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, h.view(c))
+}
+
+// setPublic turns public access on or off ({"public": bool}). The preview
+// host follows on its next heartbeat; until it reports the new state, tickets
+// keep working and direct links are only offered once it lets them through.
+func (h *previewHostHandlers) setPublic(c *gin.Context) {
+	if !h.manageable(c) {
+		return
+	}
+	var input struct {
+		Public *bool `json:"public"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	if input.Public == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "public is required"})
+		return
+	}
+	if _, err := h.repo.SetComposePreviewPublic(strings.TrimSpace(c.Param("id")), *input.Public, h.actorID(c)); err != nil {
 		h.writeError(c, err)
 		return
 	}

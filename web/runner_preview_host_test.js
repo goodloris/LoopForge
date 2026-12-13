@@ -22,7 +22,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(['runnerApplyPreviewHostFlag', 'runnerVersionAtLeast', 'runnerPreviewHostBlocker', 'runnerPreviewDefaultBaseURL',
-  'runnerPreviewEdgeLabel', 'runnerPreviewSecretUnsynced', 'runnerPreviewHostHTML', 'runnerPreviewHostStatusText'].map(extract).join('\n'), context);
+  'runnerPreviewEdgeLabel', 'runnerPreviewSecretUnsynced', 'runnerPreviewPublicHTML', 'runnerPreviewHostHTML', 'runnerPreviewHostStatusText'].map(extract).join('\n'), context);
 els.bindPreviewHost.checked = true;
 context.runnerApplyPreviewHostFlag();
 assert.equal(els.bindPreviewHostFlag.hidden, false);
@@ -56,6 +56,20 @@ assert.match(card, /data-preview-rotate="r1"/);
 assert.match(card, /data-preview-clear="r1"/);
 assert.match(card, /runner-preview-edge ok/);
 assert.match(context.runnerPreviewHostStatusText(context.state.previewHost), /预览主机：edge-1 · http:\/\/\{id\}\.preview\.example:8088/);
+// Public access: admins get the switch on the host card, members a line;
+// a switch the host has not applied yet says so.
+context.state.previewHost = {...context.state.previewHost, public: true, publicActive: false};
+card = context.runnerPreviewHostHTML({...runner, status: 'online', previewHost: {...report, verify: 'listening'}});
+assert.match(card, /<input type="checkbox" data-preview-public="r1" checked> 公开访问/);
+assert.match(card, /公开访问：机器会在下一次心跳生效/);
+context.state.previewHost = {...context.state.previewHost, publicActive: true};
+assert.doesNotMatch(context.runnerPreviewHostHTML({...runner, status: 'online'}), /下一次心跳生效/);
+context.state.previewHost = {...context.state.previewHost, public: false, publicActive: false, canManage: false};
+card = context.runnerPreviewHostHTML(runner);
+assert.match(card, /公开访问已关闭/);
+assert.doesNotMatch(card, /data-preview-public/);
+assert.match(code, /querySelectorAll\('\[data-preview-public\]'\)\.forEach\(input=>input\.onchange=\(\)=>setPreviewHostPublic/);
+context.state.previewHost = {...context.state.previewHost, canManage: true};
 // Members see the host but no controls; environment configuration locks the page.
 context.state.previewHost = {...context.state.previewHost, canManage: false};
 card = context.runnerPreviewHostHTML(runner);

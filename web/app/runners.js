@@ -582,6 +582,7 @@ function renderRunnersView(){
   list.querySelectorAll('[data-preview-set]').forEach(btn=>btn.onclick=()=>setPreviewHost(btn.dataset.previewSet,''));
   list.querySelectorAll('[data-preview-clear]').forEach(btn=>btn.onclick=()=>clearPreviewHost(btn.dataset.previewClear));
   list.querySelectorAll('[data-preview-rotate]').forEach(btn=>btn.onclick=()=>rotatePreviewHostSecret(btn.dataset.previewRotate));
+  list.querySelectorAll('[data-preview-public]').forEach(input=>input.onchange=()=>setPreviewHostPublic(input.dataset.previewPublic,input));
   list.querySelectorAll('[data-preview-base-url]').forEach(input=>{
     input.onchange=()=>{const value=input.value.trim();if(value&&value!==state.previewHost?.baseUrl)setPreviewHost(input.dataset.previewBaseUrl,value)};
     input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur()}};
@@ -782,6 +783,7 @@ function runnerPreviewHostHTML(r){
   if(report?.secretSource==='explicit')notes.push(isHost?'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，平台密钥不会生效':'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不能设为预览主机');
   else if(unsynced)notes.push('密钥未同步：机器会在下一次心跳取到新密钥，期间打开预览会失败');
   if(report?.error&&manage)notes.push(report.error);
+  if(isHost&&host.public&&!host.publicActive&&r.status==='online')notes.push('公开访问：机器会在下一次心跳生效，此前预览仍需从平台打开');
   const url=isHost&&manage
     ?`<input class="runner-preview-url" type="text" value="${escapeHTML(base)}" data-preview-base-url="${id}" aria-label="预览访问地址模板" title="{id} 会替换为预览环境 ID；修改后回车保存" spellcheck="false">`
     :`<code class="runner-preview-url" title="预览访问地址模板">${escapeHTML(base||'—')}</code>`;
@@ -791,8 +793,24 @@ function runnerPreviewHostHTML(r){
   return `<div class="runner-preview-host${isHost?' is-host':''}">
     <div class="runner-preview-host-head"><b>${isHost?'预览主机':'可作预览主机'}</b><span class="runner-preview-edge${healthy?' ok':''}">${escapeHTML(runnerPreviewEdgeLabel(report))}</span></div>
     <div class="runner-preview-host-body">${url}${actions}</div>
+    ${isHost?runnerPreviewPublicHTML(host,id):''}
     ${notes.map(n=>`<p class="runner-preview-note">${escapeHTML(n)}</p>`).join('')}
   </div>`;
+}
+// The public access switch of the current host: a checkbox for admins who may
+// change it, a plain line for everyone else.
+function runnerPreviewPublicHTML(host,id){
+  const hint=host.public?'任何拿到预览链接的人都能直接打开，不经平台登录':'预览只能从平台的「打开预览」进入（一次性票据）';
+  if(!host.canManage)return `<p class="runner-preview-note">${escapeHTML(host.public?'公开访问已开启：'+hint:'公开访问已关闭：'+hint)}</p>`;
+  return `<label class="runner-preview-public" title="${escapeHTML(hint)}"><input type="checkbox" data-preview-public="${id}" ${host.public?'checked':''}> 公开访问 <span class="muted">${escapeHTML(hint)}</span></label>`;
+}
+async function setPreviewHostPublic(runnerId,input){
+  const on=!!input.checked;
+  if(on&&!await afConfirm({title:'开启公开访问',message:'开启后，任何能访问预览主机端口并拿到预览链接的人都能直接打开预览环境，不再需要平台登录。链接会出现在节点输出、对话和需求记录里。应用自身的登录（预览管理员账号）不受影响。',confirmText:'开启公开访问'})){input.checked=false;return;}
+  try{
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/public`,{method:'PUT',body:JSON.stringify({public:on})});
+    toast(on?'已开启公开访问，机器会在下一次心跳生效':'已关闭公开访问，新打开的预览需经平台票据','ok');renderRunnersView();
+  }catch(err){input.checked=!on;toast(err.message);refreshRunners(true)}
 }
 // The host verifies with an older secret than the platform signs with: just
 // set or rotated, picked up on its next heartbeat. Mirrors composePreviewSyncProblem.

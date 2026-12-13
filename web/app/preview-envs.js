@@ -36,11 +36,16 @@ function previewEnvUpdatedByHTML(env,runId){
     :previewEnvT(`已被运行 ${env.lastRunId} 的部署更新`,`Updated by a deploy from run ${env.lastRunId}`);
   return `<p class="preview-env-note muted">${escapeHTML(text)}</p>`;
 }
-function previewEnvCardHTML(env,adminUser,runId=''){
+// publicAccess (the list's public flag): the URL opens directly, so a ready
+// environment shows it as a link with a copy button.
+function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false){
   const id=escapeHTML(env.id);
   const sha=env.sha?`<code title="${escapeHTML(env.sha)}">${escapeHTML(env.sha.slice(0,8))}</code>`:'—';
   const live=env.status!=='destroyed'&&env.status!=='destroying';
-  const url=env.url&&live?`<code class="preview-env-url" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</code>`:'—';
+  const direct=publicAccess&&env.status==='ready'&&/^https?:\/\//.test(env.url||'');
+  const url=!env.url||!live?'—':direct
+    ?`<a class="preview-env-url" href="${escapeHTML(env.url)}/" target="_blank" rel="noopener noreferrer" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</a><button type="button" class="button ghost small" data-preview-env-copy-url="${escapeHTML(env.url)}/" aria-label="${escapeHTML(previewEnvT('复制预览链接','Copy preview link'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
+    :`<code class="preview-env-url" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</code>`;
   const password=env.adminPassword
     ?`<code>${escapeHTML(adminUser)}</code> / <code data-preview-env-secret>${escapeHTML(env.adminPassword)}</code><button type="button" class="button ghost small" data-preview-env-copy="${escapeHTML(env.adminPassword)}" aria-label="${escapeHTML(previewEnvT('复制管理员密码','Copy admin password'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
     :`<span class="muted">${escapeHTML(previewEnvT('仅项目成员可见','Visible to project members'))}</span>`;
@@ -61,7 +66,7 @@ function previewEnvCardsHTML(list,runId=''){
     const hint=list.enabled===false&&list.reason?list.reason:previewEnvT('「部署预览环境」步骤完成后，每个含 compose 文件的仓库会在这里出现一个环境。','After the preview deploy step, each repository with a compose file gets an environment here.');
     return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('还没有预览环境','No preview environments yet'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
   }
-  return `<div class="preview-env-list">${items.map(env=>previewEnvCardHTML(env,list.adminUser||'preview',runId)).join('')}</div>`;
+  return `<div class="preview-env-list">${items.map(env=>previewEnvCardHTML(env,list.adminUser||'preview',runId,!!list.public)).join('')}</div>`;
 }
 async function fetchPreviewEnvs(scope,id){
   try{return await api(`/api/${scope}/${encodeURIComponent(id)}/preview-envs`,{silent:true})}
@@ -98,6 +103,7 @@ function bindPreviewEnvCards(host,reload){
   if(!host)return;
   host.querySelectorAll('[data-preview-env-open]').forEach(b=>b.onclick=()=>openPreviewEnv(b.dataset.previewEnvOpen,b));
   host.querySelectorAll('[data-preview-env-copy]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopy,previewEnvT('管理员密码已复制','Admin password copied')));
+  host.querySelectorAll('[data-preview-env-copy-url]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopyUrl,previewEnvT('预览链接已复制','Preview link copied')));
   host.querySelectorAll('[data-preview-env-destroy]').forEach(b=>b.onclick=()=>destroyPreviewEnv(b.dataset.previewEnvDestroy,reload));
   host.querySelectorAll('[data-preview-env-refresh]').forEach(b=>b.onclick=()=>reload?.());
 }

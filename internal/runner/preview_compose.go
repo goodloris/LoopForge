@@ -15,11 +15,14 @@ import (
 // Design: docs/proposals/compose-preview-environments.md §4 and §6.
 
 const (
-	previewMetaKey   = "x-loopforge-preview"
-	previewLabel     = "lf.preview"
-	previewMemLimit  = "2g"
-	previewCPUs      = 2.0
-	previewPidsLimit = 512
+	previewMetaKey = "x-loopool-preview"
+	// previewLegacyMetaKey is read when previewMetaKey is absent, for
+	// compose files written before the .loopool rename.
+	previewLegacyMetaKey = "x-loopforge-preview"
+	previewLabel         = "lf.preview"
+	previewMemLimit      = "2g"
+	previewCPUs          = 2.0
+	previewPidsLimit     = 512
 )
 
 var (
@@ -77,18 +80,22 @@ func validatePreviewCompose(cfg map[string]any, within func(string) bool) (previ
 
 	unknown("top level", cfg, previewTopLevelKeys)
 	services := cfgMap(cfg["services"])
-	meta := cfgMap(cfg[previewMetaKey])
+	metaKey := previewMetaKey
+	if !cfgPresent(cfg[metaKey]) && cfgPresent(cfg[previewLegacyMetaKey]) {
+		metaKey = previewLegacyMetaKey
+	}
+	meta := cfgMap(cfg[metaKey])
 	if meta == nil {
 		bad("%s is required (service and port of the entry service)", previewMetaKey)
 	}
 	target.Service, _ = meta["service"].(string)
 	if _, ok := services[target.Service]; !ok {
-		bad("%s.service %q is not a service", previewMetaKey, target.Service)
+		bad("%s.service %q is not a service", metaKey, target.Service)
 	}
 	if port, ok := meta["port"].(float64); ok && port == float64(int(port)) && port >= 1 && port <= 65535 {
 		target.Port = int(port)
 	} else {
-		bad("%s.port must be an integer between 1 and 65535", previewMetaKey)
+		bad("%s.port must be an integer between 1 and 65535", metaKey)
 	}
 
 	networks := cfgMap(cfg["networks"])

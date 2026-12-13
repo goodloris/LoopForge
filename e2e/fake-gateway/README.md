@@ -72,4 +72,4 @@ await gw.close();
 node --test e2e/fake-gateway/server.test.mjs
 ```
 
-`.loopforge/e2e` 在跑 API 用例前会先执行这个自测。
+`.loopool/e2e` 在跑 API 用例前会先执行这个自测。

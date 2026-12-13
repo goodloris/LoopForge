@@ -1,7 +1,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import PreviewEnvsPanel, { previewDeployBody, previewEnvDestroyLabel, previewEnvsBusy } from "../src/PreviewEnvsPanel.jsx";
+import PreviewEnvsPanel, { previewDeployBody, previewEnvDestroyLabel, previewEnvDirectURL, previewEnvsBusy } from "../src/PreviewEnvsPanel.jsx";
 
 const ready = { id: "pe-1", repositoryId: "app", status: "ready", sha: "0123456789abcdef", branch: "feature", url: "http://pe-1.example:8088", adminPassword: "pw-1" };
 
@@ -28,7 +28,7 @@ test("lists environments with the preview account and publishes a preview", asyn
     "GET /api/assistant/sessions/conv-1/preview-envs": () => [200, { enabled: true, adminUser: "preview", items }],
     "POST /api/assistant/sessions/conv-1/preview-envs": () => {
       items = [{ ...ready, status: "deploying" }];
-      return [202, { items, skipped: ["- lib：已跳过，提交 abc 中没有 .loopforge/preview/compose.yaml"] }];
+      return [202, { items, skipped: ["- lib：已跳过，提交 abc 中没有 .loopool/preview/compose.yaml"] }];
     },
   });
   render(<PreviewEnvsPanel sessionId="conv-1" workspaceRunId="ws-1" />);
@@ -166,4 +166,16 @@ test("groups branch candidates by repository and sends one branch per repository
 test("previewDeployBody keeps only chosen branches", () => {
   expect(previewDeployBody(null)).toEqual({});
   expect(previewDeployBody({ web: "feat", api: "" })).toEqual({ branches: { web: "feat" } });
+});
+
+test("links the URL directly while public access is on", async () => {
+  mockFetch({ "GET /api/assistant/sessions/conv-pub/preview-envs": [200, { enabled: true, public: true, adminUser: "preview", items: [ready] }] });
+  render(<PreviewEnvsPanel sessionId="conv-pub" workspaceRunId="ws" />);
+  const link = await screen.findByRole("link", { name: "http://pe-1.example:8088" });
+  expect(link).toHaveAttribute("href", "http://pe-1.example:8088/");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(screen.getByRole("button", { name: "复制预览链接" })).toBeInTheDocument();
+  expect(previewEnvDirectURL(ready, false)).toBe("");
+  expect(previewEnvDirectURL({ ...ready, status: "deploying" }, true)).toBe("");
+  expect(previewEnvDirectURL({ ...ready, url: "javascript:x" }, true)).toBe("");
 });

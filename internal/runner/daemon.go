@@ -528,6 +528,7 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		} else if response != nil {
 			d.refreshSessionExpiry(response.ExpiresAt)
 			d.syncPreviewConfig(ctx, response.PreviewConfigVersion)
+			d.applyPreviewPublic(response.PreviewConfigVersion != 0 && response.PreviewPublic)
 		}
 		select {
 		case <-ctx.Done():

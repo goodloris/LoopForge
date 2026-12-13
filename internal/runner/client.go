@@ -194,6 +194,10 @@ type HeartbeatResponse struct {
 	// PreviewConfigVersion is 0 unless this runner is the platform preview
 	// host; a change means the secret must be fetched again.
 	PreviewConfigVersion int64 `json:"previewConfigVersion"`
+	// PreviewPublic is the platform's public access switch: the verify
+	// listener lets every request through. Absent (older control planes)
+	// means off.
+	PreviewPublic bool `json:"previewPublic,omitempty"`
 }
 
 // PreviewConfigResponse carries the shared preview secret; only the chosen

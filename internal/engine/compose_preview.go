@@ -55,7 +55,10 @@ type ComposePreviewConfig struct {
 	// PreviousSecret is the secret the last rotation replaced, within
 	// previewenv.RotationGrace; tickets use it until the host has synced.
 	PreviousSecret []byte
-	Source         string // ComposePreviewSourceEnv or ComposePreviewSourceSettings
+	// Public is the public access switch: the preview host lets every
+	// request through, so preview URLs open without a ticket.
+	Public bool
+	Source string // ComposePreviewSourceEnv or ComposePreviewSourceSettings
 }
 
 const (
@@ -63,12 +66,30 @@ const (
 	ComposePreviewSourceSettings = "settings"
 )
 
+// LoadComposePreviewConfig reads AGENTFLOW_COMPOSE_PREVIEW_*. Public access
+// is on unless AGENTFLOW_COMPOSE_PREVIEW_PUBLIC is false, 0, no or off.
 func LoadComposePreviewConfig() ComposePreviewConfig {
 	return ComposePreviewConfig{
 		RunnerID: strings.TrimSpace(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID")),
 		BaseURL:  strings.TrimSpace(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_BASE_URL")),
 		Secret:   []byte(strings.TrimSpace(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_SECRET"))),
+		Public:   composePreviewPublicEnv(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_PUBLIC")),
 	}
+}
+
+func composePreviewPublicEnv(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "false", "0", "no", "off":
+		return false
+	}
+	return true
+}
+
+// PublicOn reports whether runner lets preview URLs open without a ticket:
+// the switch is on and the preview host reported that it applies it (an
+// older runner, or one that has not seen the switch yet, still wants tickets).
+func (c ComposePreviewConfig) PublicOn(runner domain.Runner) bool {
+	return c.Public && runner.ID != "" && runner.ID == c.RunnerID && runner.PreviewHost != nil && runner.PreviewHost.PublicAccess
 }
 
 // set reports whether any value was configured explicitly.
@@ -181,7 +202,7 @@ func (e *Engine) ComposePreview() ComposePreviewConfig {
 	if !ok {
 		return ComposePreviewConfig{}
 	}
-	cfg = ComposePreviewConfig{RunnerID: host.RunnerID, BaseURL: host.BaseURL, Secret: []byte(host.Secret), Version: host.Version, Source: ComposePreviewSourceSettings}
+	cfg = ComposePreviewConfig{RunnerID: host.RunnerID, BaseURL: host.BaseURL, Secret: []byte(host.Secret), Version: host.Version, Public: host.Public, Source: ComposePreviewSourceSettings}
 	if host.PreviousSecret != "" {
 		cfg.PreviousSecret = []byte(host.PreviousSecret)
 	}
@@ -304,6 +325,8 @@ type composePreviewClaim struct {
 	Env    domain.PreviewEnvironment
 	Nonce  string
 	Target composePreviewTarget
+	// ComposeFile is the compose file the pushed commit carries.
+	ComposeFile string
 	// Move is set when the environment still lives on a previous preview
 	// host and the claim was deferred: completeComposePreview tears it
 	// down there and claims Move before deploying (conversation publishes,
@@ -363,7 +386,7 @@ func (e *Engine) deployComposePreviewTargets(ctx context.Context, owner composeP
 			lines = append(lines, e.skipComposePreview(owner, t.Repo, skip))
 			continue
 		}
-		env, err := e.completeComposePreview(ctx, owner, cfg, runner, claim, composeFile)
+		env, err := e.completeComposePreview(ctx, owner, cfg, runner, claim)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s：%v", t.Repo.Name, err))
 			continue
@@ -385,12 +408,13 @@ func composePreviewLine(name string, env domain.PreviewEnvironment) string {
 // reason, not an error. The env id, URL and admin password survive reruns
 // of the same requirement (or conversation) and repository.
 func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOwner, cfg ComposePreviewConfig, runner domain.Runner, t composePreviewTarget, composeFile string) (composePreviewClaim, string, error) {
-	found, err := e.composeFileAt(ctx, owner.UserID, t.Repo, t.Branch, composeFile)
+	candidates := domain.PreviewComposeFileCandidates(composeFile)
+	found, err := e.composeFileAt(ctx, owner.UserID, t.Repo, t.Branch, candidates)
 	if err != nil {
-		return composePreviewClaim{}, "", fmt.Errorf("读取 %s 失败：%w", composeFile, err)
+		return composePreviewClaim{}, "", fmt.Errorf("读取 %s 失败：%w", candidates[0], err)
 	}
-	if !found {
-		return composePreviewClaim{}, "提交 " + shortSHA(t.SHA) + " 中没有 " + composeFile, nil
+	if found == "" {
+		return composePreviewClaim{}, "提交 " + shortSHA(t.SHA) + " 中没有 " + strings.Join(candidates, " 或 "), nil
 	}
 	envID := owner.envID(t.Repo.RepositoryID)
 	password, err := randomHex(12)
@@ -417,7 +441,7 @@ func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOw
 			shown := want
 			shown.Status, shown.CreatedAt, shown.UpdatedAt = domain.PreviewEnvDeploying, env.CreatedAt, time.Now()
 			shown.AdminPassword = env.AdminPassword
-			return composePreviewClaim{Env: shown, Nonce: nonce, Target: t, Move: &want}, "", nil
+			return composePreviewClaim{Env: shown, Nonce: nonce, Target: t, ComposeFile: found, Move: &want}, "", nil
 		}
 	} else {
 		env, claimed, err = e.claimPreviewEnvironmentDeploy(ctx, want, nonce)
@@ -436,7 +460,7 @@ func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOw
 		}
 		return composePreviewClaim{}, "", PreviewEnvBusyError{Message: fmt.Sprintf("预览环境 %s 正在%s，%s", envID, busy, retry)}
 	}
-	return composePreviewClaim{Env: env, Nonce: nonce, Target: t}, "", nil
+	return composePreviewClaim{Env: env, Nonce: nonce, Target: t, ComposeFile: found}, "", nil
 }
 
 // PreviewEnvBusyError is a deploy refused because the environment is being
@@ -447,7 +471,7 @@ func (e PreviewEnvBusyError) Error() string { return e.Message }
 
 // completeComposePreview dispatches preview_deploy for a claimed environment
 // and records the outcome while the claim still holds.
-func (e *Engine) completeComposePreview(ctx context.Context, owner composePreviewOwner, cfg ComposePreviewConfig, runner domain.Runner, claim composePreviewClaim, composeFile string) (domain.PreviewEnvironment, error) {
+func (e *Engine) completeComposePreview(ctx context.Context, owner composePreviewOwner, cfg ComposePreviewConfig, runner domain.Runner, claim composePreviewClaim) (domain.PreviewEnvironment, error) {
 	if claim.Move != nil {
 		moved, err := e.movePreviewEnvironment(ctx, *claim.Move, claim.Nonce)
 		if err != nil {
@@ -472,7 +496,7 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 		}}},
 		Preview: &domain.RunnerPreviewSpec{
 			EnvID:       envID,
-			ComposeFile: composeFile,
+			ComposeFile: claim.ComposeFile,
 			Host:        cfg.Host(envID),
 			Env:         map[string]string{"LF_PREVIEW_ID": envID, "PREVIEW_ADMIN_PASSWORD": env.AdminPassword},
 			Ref:         env.Branch,
@@ -538,27 +562,37 @@ func (e *Engine) runPreviewTask(ctx context.Context, task domain.RunnerTask, tim
 	return final, nil
 }
 
-// composeFileAt reports whether the pushed branch of rc carries file.
-// It fetches only the branch tip's trees into a scratch repository, so it
-// works whether the run's checkout lives here or on an execution machine.
-func (e *Engine) composeFileAt(ctx context.Context, userID int64, rc domain.RepositoryContext, branch, file string) (bool, error) {
+// composeFileAt returns the first of files the pushed branch of rc carries,
+// or "" when it has none of them. It fetches only the branch tip's trees
+// into a scratch repository, so it works whether the run's checkout lives
+// here or on an execution machine.
+func (e *Engine) composeFileAt(ctx context.Context, userID int64, rc domain.RepositoryContext, branch string, files []string) (string, error) {
 	ctx = e.previewGitContext(ctx, userID, rc)
 	dir, err := os.MkdirTemp("", "lf-compose-check-")
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer os.RemoveAll(dir)
 	if _, err := gitwork.C(ctx, dir, "init", "-q"); err != nil {
-		return false, err
+		return "", err
 	}
 	if _, err := gitwork.C(ctx, dir, "fetch", "-q", "--depth=1", "--filter=blob:none", rc.CloneURL, "refs/heads/"+branch); err != nil {
-		return false, explainGitAuthFailure(err, true)
+		return "", explainGitAuthFailure(err, true)
 	}
-	out, err := gitwork.C(ctx, dir, "ls-tree", "--name-only", "FETCH_HEAD", "--", file)
+	out, err := gitwork.C(ctx, dir, append([]string{"ls-tree", "--name-only", "FETCH_HEAD", "--"}, files...)...)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return strings.TrimSpace(out) != "", nil
+	present := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		present[strings.TrimSpace(line)] = true
+	}
+	for _, file := range files {
+		if present[file] {
+			return file, nil
+		}
+	}
+	return "", nil
 }
 
 // previewGitContext carries userID's Git credentials for reading rc.

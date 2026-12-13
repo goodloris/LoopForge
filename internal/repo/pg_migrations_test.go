@@ -218,7 +218,9 @@ func TestPostgresBaselineAndSeed(t *testing.T) {
 	exec("DELETE FROM project_members; DELETE FROM users")
 
 	for round := 1; round <= 2; round++ {
-		for _, name := range []string{"001_baseline_extensions.sql", "seed/001_public_catalog.sql", "seed/002_welcome_project.sql"} {
+		// 068 is replayed after the seed on every install; on the current
+		// seed it changes nothing.
+		for _, name := range []string{"001_baseline_extensions.sql", "seed/001_public_catalog.sql", "seed/002_welcome_project.sql", "068_loopool_verify_gate.sql"} {
 			exec(file(name))
 		}
 		for table, n := range want {
@@ -580,7 +582,8 @@ func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"061_knowledge_connectors.sql", "062_knowledge_usage_counts.sql", "063_knowledge_usage_events.sql", "064_user_disabled.sql",
-		"065_api_tokens_sealed_token.sql", "066_preview_site_backends.sql", "067_runner_display_name.sql"} {
+		"065_api_tokens_sealed_token.sql", "066_preview_site_backends.sql", "067_runner_display_name.sql",
+		"069_compose_preview_public_access.sql"} {
 		raw, err := os.ReadFile(pgMigrations + name)
 		if err != nil {
 			t.Fatal(err)

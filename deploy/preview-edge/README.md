@@ -3,6 +3,7 @@
 预览主机上的 Caddy。runner 执行 `preview_deploy` 时把每个预览的路由写到
 `$LOOPFORGE_PREVIEW_ROOT/caddy/routes/<envId>.caddy` 并 `caddy reload`；浏览器请求先经
 `forward_auth` 交给 runner 内置的 verify 监听校验票据/cookie，再反代到该预览的入口服务。
+平台的「公开访问」开关开启时（默认），verify 对所有请求放行，预览链接可以直接打开；关闭时恢复票据/cookie 校验。
 设计见 `docs/proposals/compose-preview-environments.md`（接入方式见 §9）。
 
 本目录的 `compose.yaml` 与 `Caddyfile` 编进 runner 二进制：以 `--preview-host` 启动的 runner 自己把它们写到

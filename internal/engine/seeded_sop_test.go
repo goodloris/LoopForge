@@ -32,10 +32,10 @@ func seededTemplate(t *testing.T, id string) repo.GenericTemplate {
 }
 
 // D4 + D15 on the shipped defect-fix SOP: a REJECT from 独立评审 and a
-// non-zero .loopforge/verify after 测试验证 passed both rework 开发实现, each
+// non-zero .loopool/verify after 测试验证 passed both rework 开发实现, each
 // time with one more attempt, and the run only reaches 人工验收 once the
 // verify command exits 0. 开发实现 is a script here so the test can control
-// .loopforge/verify; the review and test roles, the graph and the gate are
+// .loopool/verify; the review and test roles, the graph and the gate are
 // the seeded ones (run without repositories, so the gate runs the workspace
 // file).
 func TestSeededDefectFixSOPReworksImplementOnReviewAndVerifyExitCode(t *testing.T) {
@@ -74,8 +74,8 @@ func TestSeededDefectFixSOPReworksImplementOnReviewAndVerifyExitCode(t *testing.
 			// Runs 1 and 2 leave a failing verify command, run 3 fixes it.
 			wf.Nodes[i].Type, wf.Nodes[i].AgentID, wf.Nodes[i].ScriptLanguage = "script", "", "shell"
 			wf.Nodes[i].Script = fmt.Sprintf(`n=$(cat %[1]q 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > %[1]q
-mkdir -p .loopforge
-if [ "$n" -lt 3 ]; then printf 'echo "FAILED test_page_one_starts_at_zero (run %%s)"\nexit 1\n' "$n" > .loopforge/verify; else printf 'exit 0\n' > .loopforge/verify; fi
+mkdir -p .loopool
+if [ "$n" -lt 3 ]; then printf 'echo "FAILED test_page_one_starts_at_zero (run %%s)"\nexit 1\n' "$n" > .loopool/verify; else printf 'exit 0\n' > .loopool/verify; fi
 echo "implementation $n" > implementation.md`, counter)
 		}
 	}
@@ -105,7 +105,7 @@ echo "implementation $n" > implementation.md`, counter)
 			reasons = append(reasons, event.Message)
 		}
 	}
-	if len(reasons) != 2 || !strings.Contains(reasons[0], "agent requested upstream rework") || !strings.Contains(reasons[1], "验证命令（.loopforge/verify）") {
+	if len(reasons) != 2 || !strings.Contains(reasons[0], "agent requested upstream rework") || !strings.Contains(reasons[1], "验证命令（.loopool/verify）") {
 		t.Fatalf("rework events = %q", reasons)
 	}
 }

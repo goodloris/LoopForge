@@ -44,13 +44,14 @@ class InstallerTests(unittest.TestCase):
             '038_generic_sop_host_credentials.sql',
             '050_native_sandbox_inline_assets.sql',
             '057_loop_terminology.sql',
+            '068_loopool_verify_gate.sql',
         ):
             (self.root / 'migrations' / name).write_text((ROOT / 'migrations' / name).read_text())
         artifact_migration = '054_run_artifacts_content_mediumtext.sql'
         shutil.copyfile(ROOT / 'migrations' / artifact_migration, self.root / 'migrations' / artifact_migration)
         (self.root / 'migrations/seed/001_test.sql').write_text('INSERT IGNORE INTO agents (id) VALUES (1);\n')
         shutil.copyfile(ROOT / 'migrations/postgres/001_baseline_extensions.sql', self.root / 'migrations/postgres/001_baseline_extensions.sql')
-        for name in ('038_generic_sop_host_credentials.sql', '050_native_sandbox_inline_assets.sql', '057_loop_terminology.sql'):
+        for name in ('038_generic_sop_host_credentials.sql', '050_native_sandbox_inline_assets.sql', '057_loop_terminology.sql', '068_loopool_verify_gate.sql'):
             shutil.copyfile(ROOT / 'migrations/postgres' / name, self.root / 'migrations/postgres' / name)
         (self.root / 'migrations/postgres/seed/001_test.sql').write_text('INSERT INTO agents (id) VALUES (1) ON CONFLICT DO NOTHING;\n')
         (self.root / 'mock').mkdir()

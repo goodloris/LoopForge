@@ -4,8 +4,8 @@ import { loadApp, settle } from '../lib/load-app.mjs';
 
 const DOC = 'https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md#test-command-gate';
 
-// #25 follow-up: SOPs gated on .loopforge/verify say when the target branch has no such file.
-test('designer and requirement detail warn when .loopforge/verify is missing', async (t) => {
+// #25 follow-up: SOPs gated on .loopool/verify say when the target branch has no such file.
+test('designer and requirement detail warn when .loopool/verify is missing', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.router.get(/^\/api\/workflows\/flow-1\/verify-gate\?projectId=project-1$/, { gate: true, repositories: [{ id: 'repo-1', name: 'atlas', branch: 'main', status: 'missing' }] });
@@ -15,7 +15,7 @@ test('designer and requirement detail warn when .loopforge/verify is missing', a
   await settle(6);
   const banner = app.document.querySelector('#verifyGateHint');
   assert.equal(banner.hidden, false);
-  assert.match(banner.textContent, /未配置验证命令（\.loopforge\/verify），测试结论由 Agent 判定/);
+  assert.match(banner.textContent, /未配置验证命令（\.loopool\/verify），测试结论由 Agent 判定/);
   assert.equal(banner.querySelector('a').getAttribute('href'), DOC);
 
   const hint = app.evaluate(`(() => {

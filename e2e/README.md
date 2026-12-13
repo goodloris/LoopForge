@@ -27,14 +27,14 @@ AGENTFLOW_E2E_CODEBUDDY_API_KEY=ck_... ./local.sh api/40-model.test.mjs   # 带�
 
 全新库里没有知识库、通用模板和内置角色，依赖这些的断言在本地会跳过。`local.sh` 还会：开启仅限本机的验收登录（`AGENTFLOW_LOCAL_LOGIN_USER`，给只认网页登录态的接口用）、创建第二个非管理员用户 B 及其 Token、在表就绪后执行 `migrations/001_run_obs_generated_columns.sql`（迁移不随启动执行，缺了它运行详情的遥测筛选会 400）。
 
-### 对已启动的实例跑（`.loopforge/e2e`）
+### 对已启动的实例跑（`.loopool/e2e`）
 
 实例已经在跑（例如 `scripts/dev.sh`），手上只有管理员账号密码、没有 API Token 时，在仓库根目录执行：
 
 ```bash
-E2E_ADMIN_PASSWORD_FILE=.local/admin-password .loopforge/e2e http://127.0.0.1:18090
+E2E_ADMIN_PASSWORD_FILE=.local/admin-password .loopool/e2e http://127.0.0.1:18090
 # 一次性预览实例（例如 SOP「验收 E2E」节点）：非回环地址必须显式放行
-E2E_ALLOW_SHARED_TARGET=1 E2E_ADMIN_PASSWORD=... .loopforge/e2e https://preview.example
+E2E_ALLOW_SHARED_TARGET=1 E2E_ADMIN_PASSWORD=... .loopool/e2e https://preview.example
 ```
 
 脚本会先等待 `/api/health`，按需执行 `npm ci`，再跑[假模型网关](fake-gateway/README.md)自测。之后用密码登录，创建 1 天有效的临时 API Token 跑 `api/*.test.mjs`，最后执行 `cleanup.mjs --project` 清理本次资源（清理失败也算失败）。退出时吊销 Token 并登出会话。退出码非零即失败。

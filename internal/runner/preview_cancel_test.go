@@ -22,7 +22,7 @@ import (
 func TestPreviewDeployCancelKillsCompose(t *testing.T) {
 	fake := t.TempDir()
 	envID := "pe-cancel1"
-	writeFile(t, filepath.Join(fake, "config.json"), `{"x-loopforge-preview":{"service":"web","port":80},"services":{"web":{"image":"nginx"}}}`)
+	writeFile(t, filepath.Join(fake, "config.json"), `{"x-loopool-preview":{"service":"web","port":80},"services":{"web":{"image":"nginx"}}}`)
 	script := `#!/bin/sh
 case " $* " in
   *" config "*) cat "` + fake + `/config.json" ;;
@@ -43,7 +43,9 @@ esac
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	repo := filepath.Join(t.TempDir(), "repo")
-	writeFile(t, filepath.Join(repo, domain.PreviewDefaultComposeFile), "services: {}\n")
+	// Only the pre-rename file: the default falls back to it and the
+	// deploy reaches compose up.
+	writeFile(t, filepath.Join(repo, domain.PreviewLegacyComposeFile), "services: {}\n")
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init"}} {
 		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)

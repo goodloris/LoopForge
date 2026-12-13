@@ -6,7 +6,7 @@ import "./preview-envs-panel.css";
 // Compose preview environments of a conversation. Mirrors the run and
 // requirement cards of the management pages (web/app/preview-envs.js): status,
 // commit, branch, URL, the preview account password for project readers,
-// open through a one-time ticket, destroy.
+// open through a one-time ticket (or directly with public access), destroy.
 
 export const PREVIEW_ENV_STATUS = {
   deploying: ["部署中", "info"],
@@ -29,13 +29,20 @@ export function previewEnvDestroyLabel(env, now = Date.now()) {
 export const previewEnvsBusy = (items = []) =>
   items.some((env) => env.status === "deploying" || env.status === "destroying");
 
-function PreviewEnvCard({ env, adminUser, onChanged, readOnly }) {
+// previewEnvDirectURL is the link a ready environment opens at directly while
+// public access is on; empty otherwise.
+export function previewEnvDirectURL(env, publicAccess) {
+  return publicAccess && env.status === "ready" && /^https?:\/\//.test(env.url || "") ? `${env.url}/` : "";
+}
+
+function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [label, tone] = PREVIEW_ENV_STATUS[env.status] || [env.status || "未知", "muted"];
   const live = env.status !== "destroyed" && env.status !== "destroying";
   const destroyLabel = readOnly ? "" : previewEnvDestroyLabel(env);
+  const direct = previewEnvDirectURL(env, publicAccess);
   // The tab opens before the ticket request so popup blockers keep it.
   const open = async () => {
     setWorking(true);
@@ -80,7 +87,22 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly }) {
         <dt>分支</dt>
         <dd>{env.branch || "—"}</dd>
         <dt>URL</dt>
-        <dd>{env.url && live ? <code title={env.url}>{env.url}</code> : "—"}</dd>
+        <dd>
+          {!env.url || !live ? (
+            "—"
+          ) : direct ? (
+            <>
+              <a href={direct} target="_blank" rel="noopener noreferrer" title={env.url}>
+                {env.url}
+              </a>
+              <button type="button" className="preview-env-link" aria-label="复制预览链接" onClick={() => navigator.clipboard?.writeText(direct)}>
+                复制
+              </button>
+            </>
+          ) : (
+            <code title={env.url}>{env.url}</code>
+          )}
+        </dd>
         <dt>管理员账号</dt>
         <dd>
           {env.adminPassword ? (
@@ -283,12 +305,12 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
       ) : !items.length ? (
         <p className="preview-envs-empty">
           {disabledReason ||
-            "还没有预览环境。让助手提交并推送工作分支后点「发布预览」，含 .loopforge/preview/compose.yaml 的仓库会在这里出现一个环境。"}
+            "还没有预览环境。让助手提交并推送工作分支后点「发布预览」，含 .loopool/preview/compose.yaml 的仓库会在这里出现一个环境。"}
         </p>
       ) : (
         <div className="preview-env-list">
           {items.map((env) => (
-            <PreviewEnvCard key={env.id} env={env} adminUser={list.adminUser || "preview"} onChanged={load} readOnly={readOnly} />
+            <PreviewEnvCard key={env.id} env={env} adminUser={list.adminUser || "preview"} onChanged={load} readOnly={readOnly} publicAccess={!!list.public} />
           ))}
         </div>
       )}

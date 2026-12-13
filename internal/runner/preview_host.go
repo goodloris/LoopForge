@@ -216,6 +216,7 @@ func (d *Daemon) previewHostReport(ctx context.Context) *domain.RunnerPreviewHos
 	if !report.CaddyRunning {
 		report.Error = d.cfg.PreviewCaddy + " is not running"
 	}
+	report.PublicAccess = d.previewAuth.publicAccess()
 	switch {
 	case d.previewAuth.ready():
 		report.Verify = domain.PreviewVerifyListening
@@ -263,6 +264,24 @@ func (d *Daemon) syncPreviewConfig(ctx context.Context, version int64) {
 	log.Printf("preview host: chosen as the platform preview host (config version %d), verify listener active", cfg.Version)
 	// Report the new version at once: the control plane signs tickets with
 	// the previous secret until it sees it.
+	select {
+	case d.heartbeatWake <- struct{}{}:
+	default:
+	}
+}
+
+// applyPreviewPublic follows the platform's public access switch from a
+// heartbeat response; a change is reported at once, since the platform only
+// offers direct links after the host says it lets them through.
+func (d *Daemon) applyPreviewPublic(public bool) {
+	if d.previewAuth == nil || d.previewAuth.public.Swap(public) == public {
+		return
+	}
+	if public {
+		log.Printf("preview host: public access on, preview URLs open without a platform ticket")
+	} else {
+		log.Printf("preview host: public access off, preview URLs need a platform ticket")
+	}
 	select {
 	case d.heartbeatWake <- struct{}{}:
 	default:

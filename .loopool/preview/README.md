@@ -37,19 +37,19 @@ SOP 在人工验收前，由预览主机上的 runner 用本目录的 `compose.y
 
 ```bash
 export PREVIEW_ADMIN_PASSWORD=preview-pw-1234   # 至少 6 位
-docker compose -f .loopforge/preview/compose.yaml up -d --build --wait
+docker compose -f .loopool/preview/compose.yaml up -d --build --wait
 
-docker compose -f .loopforge/preview/compose.yaml exec -T platform \
+docker compose -f .loopool/preview/compose.yaml exec -T platform \
   curl -fsS http://127.0.0.1:8080/api/health
 
 # 登录要求同源 Origin
-docker compose -f .loopforge/preview/compose.yaml exec -T platform sh -c '
+docker compose -f .loopool/preview/compose.yaml exec -T platform sh -c '
   curl -fsS -o /dev/null -w "login=%{http_code}\n" \
     -H "Origin: http://127.0.0.1:8080" -H "Content-Type: application/json" \
     -d "{\"login\":\"admin\",\"password\":\"$0\"}" \
     http://127.0.0.1:8080/api/auth/password' "$PREVIEW_ADMIN_PASSWORD"
 
-docker compose -f .loopforge/preview/compose.yaml down -v
+docker compose -f .loopool/preview/compose.yaml down -v
 # 构建的镜像带自定义 tag，--rmi local 不删它，单独删（预览主机的 teardown 按标签删）
 docker image rm lf-preview/loopforge:local
 ```

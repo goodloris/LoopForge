@@ -164,13 +164,25 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 		return failed(sha, "", err)
 	}
 	within := previewWithinResolved(root)
-	composeRel := spec.ComposeFileOrDefault()
-	composeFile := filepath.Join(root, filepath.FromSlash(composeRel))
-	if filepath.IsAbs(composeRel) || !within(composeFile) {
-		return failed(sha, "", fmt.Errorf("compose file %q is outside the repository", composeRel))
+	// The control plane sends the file it found; the default and legacy
+	// default stand in for each other for control planes that do not.
+	candidates := domain.PreviewComposeFileCandidates(spec.ComposeFileOrDefault())
+	if first := spec.ComposeFileOrDefault(); first != candidates[0] {
+		candidates = append([]string{first}, candidates...)
 	}
-	if _, err := os.Stat(composeFile); err != nil {
-		return failed(sha, "", fmt.Errorf("compose file %s not found at %s", composeRel, sha))
+	composeFile := ""
+	for _, composeRel := range candidates {
+		path := filepath.Join(root, filepath.FromSlash(composeRel))
+		if filepath.IsAbs(composeRel) || !within(path) {
+			return failed(sha, "", fmt.Errorf("compose file %q is outside the repository", composeRel))
+		}
+		if _, err := os.Stat(path); err == nil {
+			composeFile = path
+			break
+		}
+	}
+	if composeFile == "" {
+		return failed(sha, "", fmt.Errorf("compose file %s not found at %s", strings.Join(slices.Compact(candidates), " or "), sha))
 	}
 	env := previewComposeEnv(envID, spec.Env, os.Environ())
 	project := previewProject(envID)

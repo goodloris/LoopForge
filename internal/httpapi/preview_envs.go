@@ -72,7 +72,10 @@ func (h *previewEnvHandlers) envReader(c *gin.Context, env domain.PreviewEnviron
 }
 
 type previewEnvList struct {
-	Enabled   bool                        `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// Public says preview URLs open directly (public access is on and the
+	// preview host applies it); otherwise they open through the ticket.
+	Public    bool                        `json:"public"`
 	Reason    string                      `json:"reason,omitempty"`
 	AdminUser string                      `json:"adminUser"`
 	Items     []domain.PreviewEnvironment `json:"items"`
@@ -86,7 +89,14 @@ func (h *previewEnvHandlers) list(c *gin.Context, items []domain.PreviewEnvironm
 		h.redactForOutsider(c, &items[i])
 	}
 	reason := h.engine.ComposePreview().Problem()
-	c.JSON(http.StatusOK, previewEnvList{Enabled: reason == "", Reason: reason, AdminUser: engine.PreviewAdminUser, Items: items})
+	c.JSON(http.StatusOK, previewEnvList{Enabled: reason == "", Public: reason == "" && h.publicOn(), Reason: reason, AdminUser: engine.PreviewAdminUser, Items: items})
+}
+
+// publicOn reports whether preview URLs currently open without a ticket.
+func (h *previewEnvHandlers) publicOn() bool {
+	cfg := h.engine.ComposePreview()
+	runner, ok := h.repo.Runner(cfg.RunnerID)
+	return ok && cfg.PublicOn(runner)
 }
 
 // runEnvs lists the environments a run deployed: those it deployed last,
@@ -137,7 +147,9 @@ func (h *previewEnvHandlers) issueEnvs(c *gin.Context) {
 }
 
 // ticket returns {url}: the environment URL carrying a one-time ticket that
-// the preview gateway exchanges for its cookie.
+// the preview gateway exchanges for its cookie, or, with public access on,
+// the plain URL ({url, public: true}). Either way only project readers get it
+// here; with public access the URL itself is the only key.
 func (h *previewEnvHandlers) ticket(c *gin.Context) {
 	env, ok := h.repo.PreviewEnvironment(c.Param("id"))
 	if !ok {
@@ -150,6 +162,10 @@ func (h *previewEnvHandlers) ticket(c *gin.Context) {
 	}
 	if env.Status != domain.PreviewEnvReady {
 		c.JSON(http.StatusConflict, gin.H{"error": "预览环境当前状态为 " + env.Status + "，部署完成后才能打开"})
+		return
+	}
+	if problem := h.engine.ComposePreview().Problem(); problem == "" && h.publicOn() {
+		c.JSON(http.StatusOK, gin.H{"url": h.engine.ComposePreview().URL(env.ID) + "/", "public": true})
 		return
 	}
 	cfg, problem := composePreviewTicketConfig(h.repo, h.engine.ComposePreview())

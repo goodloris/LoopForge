@@ -106,10 +106,10 @@ func TestPreviewDockerLifecycle(t *testing.T) {
 func previewDockerTestRepo(t *testing.T) (string, string) {
 	t.Helper()
 	repo := filepath.Join(t.TempDir(), "repo")
-	writeFile(t, filepath.Join(repo, ".loopforge/preview/compose.yaml"), `x-loopforge-preview: {service: web, port: 80}
+	writeFile(t, filepath.Join(repo, ".loopool/preview/compose.yaml"), `x-loopool-preview: {service: web, port: 80}
 services:
   web:
-    build: {context: ../.., dockerfile: .loopforge/preview/Dockerfile}
+    build: {context: ../.., dockerfile: .loopool/preview/Dockerfile}
     image: lf-preview/it:${LF_PREVIEW_ID}
     expose: ["80"]
     environment: {PREVIEW: "${LF_PREVIEW_ID}"}
@@ -119,7 +119,7 @@ volumes:
 `)
 	// VOLUME gives the container an anonymous volume without compose or
 	// lf.preview labels, as base images like postgres do.
-	writeFile(t, filepath.Join(repo, ".loopforge/preview/Dockerfile"), "FROM nginx:alpine\nVOLUME /var/lib/lf-preview-it\n")
+	writeFile(t, filepath.Join(repo, ".loopool/preview/Dockerfile"), "FROM nginx:alpine\nVOLUME /var/lib/lf-preview-it\n")
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init"}} {
 		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -240,9 +241,9 @@ func TestParseRemoteBranchTips(t *testing.T) {
 	}
 }
 
-// S3: a fresh clone of the remote default branch is not a work branch, even
-// when the registered default branch says otherwise. B1: the idle sweep
-// cannot reclaim a workspace while a publish holds its lease.
+// Any pushed branch is published, the remote default branch included (a
+// fresh clone previews the baseline). B1: the idle sweep cannot reclaim a
+// workspace while a publish holds its lease.
 func TestConversationPreviewRemoteDefaultAndLease(t *testing.T) {
 	e, st := cvEEngine(t)
 	cfg := previewTestConfig()
@@ -250,8 +251,12 @@ func TestConversationPreviewRemoteDefaultAndLease(t *testing.T) {
 	if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
 		t.Fatal(err)
 	}
-	bare, _, _ := previewTestRepo(t)
+	bare, withSHA, _ := previewTestRepo(t)
 	testGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/with")
+	_ = startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
+		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
+		return domain.RunnerTaskSuccess, string(raw), ""
+	})
 	run := domain.Run{ID: "ws-default", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "proj", ResponsibleUserID: 1}}
 	if err := st.PutRun(run); err != nil {
 		t.Fatal(err)
@@ -262,7 +267,7 @@ func TestConversationPreviewRemoteDefaultAndLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	reclaimed := true
-	_, err = e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: "conv-d", ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
+	res, err := e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: "conv-d", ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
 		// Registered as main: only the remote HEAD says "with" is the default.
 		Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
 		Checkouts: func(ctx context.Context, current domain.Run) ([]gitwork.Checkout, error) {
@@ -272,14 +277,17 @@ func TestConversationPreviewRemoteDefaultAndLease(t *testing.T) {
 			reclaimed = saveErr == nil
 			return gitwork.Checkouts(ctx, root), nil
 		}})
-	if err == nil || !strings.Contains(err.Error(), "没有已推送的工作分支") {
-		t.Fatalf("remote default branch deployed: %v", err)
+	if err != nil || len(res.Items) != 1 || res.Items[0].Branch != "with" {
+		t.Fatalf("remote default branch = %+v %v", res, err)
 	}
 	if reclaimed {
 		t.Fatal("idle sweep reclaimed a workspace during a publish")
 	}
 	// This engine has no workspace directory, so the release's save fails.
 	_ = e.EndConversationWorkspaceUse(context.Background(), run.ID, token)
+	if env := waitPreviewStatus(t, e, res.Items[0].ID, domain.PreviewEnvReady); env.SHA != withSHA {
+		t.Fatalf("default branch deployed %s, want %s", env.SHA, withSHA)
+	}
 }
 
 // S5: SOP node lines follow repository order.
@@ -326,8 +334,9 @@ func TestRemoteBranchTipsListsHeadAndBranches(t *testing.T) {
 
 // D1 (E2E): the agent clones the baseline branch, creates a new branch and
 // pushes it, so baseline, new branch and other remote branches share one
-// commit. The checked-out branch wins; a default-branch checkout falls back
-// to local heads; what stays ambiguous returns the candidates.
+// commit. The checked-out branch wins, the default branch included; a
+// detached HEAD matching several remote branches returns the candidates, and
+// an unpushed checkout is skipped instead of guessed.
 func TestConversationPreviewPicksCheckedOutBranch(t *testing.T) {
 	e, st := cvEEngine(t)
 	cfg := previewTestConfig()
@@ -372,16 +381,29 @@ func TestConversationPreviewPicksCheckedOutBranch(t *testing.T) {
 		t.Fatalf("detached = %v", err)
 	}
 
-	// Checked out on the remote default branch: fall back to local heads,
-	// the default branch excluded.
+	// Checked out on the remote default branch: that branch is published,
+	// even though other pushed branches share its commit.
 	testGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/with")
 	root = cloneAt(t, bare, "with")
 	dir = filepath.Join(root, "app")
 	testGit(t, dir, "branch", "pushed-side")
 	testGit(t, dir, "push", "-q", "origin", "pushed-side")
-	_, err = start("conv-pick-3")
-	if !errors.As(err, &choice) || strings.Join(choice.Choices[0].Branches, ",") != "e2e/chat-preview,other-same,pushed-side" {
-		t.Fatalf("default checkout = %v", err)
+	res, err = start("conv-pick-3")
+	if err != nil || len(res.Items) != 1 || res.Items[0].Branch != "with" {
+		t.Fatalf("default checkout = %+v %v", res, err)
+	}
+	waitPreviewStatus(t, e, res.Items[0].ID, domain.PreviewEnvReady)
+
+	// A local commit on the default branch that is not pushed: skipped with
+	// the reason, never deployed from an older remote commit.
+	if err := os.WriteFile(filepath.Join(dir, "local.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, dir, "add", ".")
+	testGit(t, dir, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "local")
+	res, err = start("conv-pick-4")
+	if err == nil || len(res.Items) != 0 || !strings.Contains(err.Error(), "当前分支 with 的最新提交还没推送到远端") {
+		t.Fatalf("unpushed default branch = %+v %v", res, err)
 	}
 }
 
@@ -418,7 +440,9 @@ func TestConversationPreviewBranchesPerRepository(t *testing.T) {
 	start := func(conv string, branch string, branches map[string]string) (ConversationPreviewResult, error) {
 		return e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: conv, ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
 			Repositories: repos, Branch: branch, Branches: branches,
-			Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) { return gitwork.Checkouts(ctx, root), nil }})
+			Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) {
+				return gitwork.Checkouts(ctx, root), nil
+			}})
 	}
 	_, err := start("conv-multi-1", "", nil)
 	var choice PreviewBranchChoiceError
