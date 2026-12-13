@@ -2,13 +2,40 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
-## Unreleased — `.loopool/` repository files, public preview links and previews from any branch
+## 0.13.0 — `.loopool/` repository files, public preview links and run recovery fixes
 
-**Upgrading**: `./start.sh pull` applies `068_loopool_verify_gate.sql` through `scripts/install-schema-extensions.sh` (repeatable, both databases). `069_compose_preview_public_access.sql` is additive DDL that startup AutoMigrate also creates. Execution machines on auto-update pick up the new runner; until the preview host runs it, previews keep opening through tickets.
+Released: 2026-12-13
+
+This release contains the fork changes merged after 0.12.0 (#93–#96). It includes no new upstream sync: upstream commits after v0.4.5 (0c98b64a) are not included.
+
+**Before you upgrade (from 0.12.0, PostgreSQL or MySQL)**. Installations on 0.11.0 or earlier upgrade to 0.12.0 first, following its notes below.
+
+- **Back up the database and `.env` yourself**, with the same commands as under 0.11.0 (file name `loopforge-0.12.0.sql`). The upgrade writes no automatic dump, and rolling back needs one.
+- **Compose previews become publicly reachable by default.** Existing preview hosts get 公开访问 switched on (migration 069 defaults the column to on for existing rows). Once the host runs the new runner, anyone who can reach its edge port and has a preview URL can open it without the one-time ticket; the preview application's own login is the only remaining check. If your preview hosts are reachable from outside your team, turn the switch off on each preview host card (or `PUT /api/runners/{id}/preview-host/public`, or `AGENTFLOW_COMPOSE_PREVIEW_PUBLIC=false` for hosts configured through environment variables) right after the upgrade.
+
+**Upgrading an existing installation (from 0.12.0)**:
+1. `git fetch --tags && git checkout v0.13.0 && ./start.sh pull`. It keeps the existing `.env`, pulls `ghcr.io/goodloris/loopforge:0.13.0` and the browser sidecar `ghcr.io/goodloris/loopforge:browser-0.13.0`, starts 0.13.0 and replays the seeds and `068_loopool_verify_gate.sql` through `scripts/install-schema-extensions.sh` (repeatable, both databases). **No manual SQL is needed.** `069_compose_preview_public_access.sql` is additive DDL that startup AutoMigrate also creates; the copies in `migrations/` and `migrations/postgres/` are for external databases (optional). No new `.env` variable is required.
+2. The `postgres` service now has `restart: unless-stopped` (#93), like `mysql` and `platform`, so it comes back after a host reboot. `./start.sh pull` recreates the container to apply it; the data volume is kept.
+3. Execution machines: the runner still reports **0.17.0**. Runners on auto-update (the default) install the new build before their next claimed task and keep their id. Until a preview host runs it, its previews keep opening through tickets.
+4. Native and source builds need Go 1.26.12 (golang.org/x/net v0.64.0). The Docker image already contains it.
+
+**Rolling back to 0.12.0**: keep the platform stopped (`./start.sh stop platform`), recreate the database and load the dump taken before the upgrade (same commands as in the 0.12.0 release notes), then `git checkout v0.12.0 && ./start.sh`. Work done on 0.13.0 after the dump is lost.
+
+### Changes
 
 - Repository files move from `.loopforge/` to `.loopool/`: `.loopool/preview/compose.yaml` (entry key `x-loopool-preview`), `.loopool/verify` and `.loopool/e2e`. The old names keep working. A repository with only `.loopforge/preview/compose.yaml` or `x-loopforge-preview` still deploys, LOOPs that saved the old default path find either file, and the built-in test gate runs `.loopool/verify`, else `.loopforge/verify`. Migration 068 rewrites the built-in templates and the unedited project roles copied from them; the gate id stays `loopforge-verify`. Route scripts get `LOOPOOL_ROUTE_FILE`, with `LOOPFORGE_ROUTE_FILE` still set to the same path.
 - Compose previews get a **public access** switch (公开访问) on the preview host card, on by default. When it is on, preview URLs open directly from the card, the chat panel or a shared link, without the one-time ticket. Anyone who can reach the preview host's edge port and has the URL can open it, and the preview application's own login is the only remaining check. Turn it off on the card, with `PUT /api/runners/{id}/preview-host/public`, or with `AGENTFLOW_COMPOSE_PREVIEW_PUBLIC=false` when the host is configured through environment variables. The host applies the change on its next heartbeat, and the platform offers direct links only after the host reports it.
 - Conversation previews deploy the branch each clone has checked out, whichever branch it is (the default branch included), once it is pushed. A clone on the default branch is no longer skipped. An unpushed checkout is skipped with its reason and is never replaced by an older remote commit. A detached HEAD first matches the remote branch at that commit.
+- Kiro CLI running out of its per-prompt request budget (`stopReason: max_turn_requests`) is reported as max turns instead of a normal finish, locally and on remote runners (#94). The missing-result retry keeps the resume prompt and operator feedback and lets the agent finish the remaining work before it submits, instead of forcing a `fail`. A result submitted through `submit_gate_result` before the budget ran out is accepted (observation `gate.submit.max_turns`).
+- Run recovery fixes (#96):
+  - A workspace preparation failure no longer makes a node loop between 开始执行 and 中断. Only a successful preparation is cached, and the failure uses up the attempt as usual. Repeated interruptions of the same attempt back off from 1s to 30s and fail the node after more than 5.
+  - `node.interrupted` events and logs carry the redacted cause, truncated to 300 characters.
+  - Pausing a run while a node is pending and then choosing 继续 resumes it again.
+  - Kiro CLI session loss (`Session '<id>' not found`, `ACP load_session failed`) starts a new session in a new container.
+  - Automatic retries and manual reruns without a new reason keep the original fix instructions and append the latest failure under 「上次执行失败：」.
+  - A slow upstream MCP server no longer holds up the platform gateway's `tools/list`: upstreams are fetched in parallel within a 500ms budget, and slower ones fill the cache in the background. Platform tools (`agentflow__*`) are always listed. A scheduled-task turn that still got no platform tools is assessed `completed_with_warning`.
+- `compose.yaml` restarts `postgres` unless stopped (#93).
+- Go 1.26.12 and golang.org/x/net v0.64.0 (#94).
 
 ## 0.12.0 — Upstream v0.4.5 sync: English UI, multi-repository previews and runner renaming
 
