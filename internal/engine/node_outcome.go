@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -306,13 +307,95 @@ func (e *Engine) parkForResumeAt(runID string, generation int, message string) {
 	}
 }
 
-func (e *Engine) requeueInterruptedNode(runID, nodeID string, attempt, generation int) {
+// maxConsecutiveNodeInterrupts caps how often one attempt of a node may be
+// requeued after a sandbox interrupt. An interrupt does not consume an
+// attempt, so without the cap an interrupt that recurs on every resume would
+// restart the node forever.
+const maxConsecutiveNodeInterrupts = 5
+
+// interruptRequeueMaxBackoff bounds the wait before a repeated interrupt is
+// requeued.
+const interruptRequeueMaxBackoff = 30 * time.Second
+
+// interruptRequeueBaseBackoff is the wait before the second consecutive
+// interrupt is requeued; it doubles afterwards. A variable so tests can
+// shorten it.
+var interruptRequeueBaseBackoff = time.Second
+
+// interruptRequeueBackoff returns the wait before requeueing the n-th
+// consecutive interrupt of one attempt. The first resumes at once, as a
+// deploy restart should.
+func interruptRequeueBackoff(n int) time.Duration {
+	if n <= 1 {
+		return 0
+	}
+	d := interruptRequeueBaseBackoff
+	for i := 2; i < n && d < interruptRequeueMaxBackoff; i++ {
+		d *= 2
+	}
+	return min(d, interruptRequeueMaxBackoff)
+}
+
+type nodeInterruptKey struct {
+	runID, nodeID       string
+	generation, attempt int
+}
+
+// noteNodeInterrupt counts one more interrupt of this attempt and returns the
+// consecutive total. The count lives in this process: a restart is itself a
+// legitimate interrupt and starts over.
+func (e *Engine) noteNodeInterrupt(key nodeInterruptKey) int {
+	e.interruptMu.Lock()
+	defer e.interruptMu.Unlock()
+	if e.nodeInterrupts == nil {
+		e.nodeInterrupts = map[nodeInterruptKey]int{}
+	}
+	e.nodeInterrupts[key]++
+	return e.nodeInterrupts[key]
+}
+
+// forgetNodeInterrupts drops the interrupt counts of a run whose scheduler
+// exited.
+func (e *Engine) forgetNodeInterrupts(runID string) {
+	e.interruptMu.Lock()
+	defer e.interruptMu.Unlock()
+	for key := range e.nodeInterrupts {
+		if key.runID == runID {
+			delete(e.nodeInterrupts, key)
+		}
+	}
+}
+
+func (e *Engine) requeueInterruptedNode(ctx context.Context, runID, nodeID string, attempt, generation int) {
+	count := e.noteNodeInterrupt(nodeInterruptKey{runID: runID, nodeID: nodeID, generation: generation, attempt: attempt})
+	if count <= maxConsecutiveNodeInterrupts {
+		// Wait while the node is still running, so the scheduler does not pick
+		// it again and a pause or cancel ends the wait.
+		if wait := interruptRequeueBackoff(count); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}
 	e.updateRun(runID, func(r *domain.Run) {
 		nr := r.Nodes[nodeID]
 		if !shouldCommitNodeOutcome(*r, nr, generation, attempt, false) {
 			return
 		}
 		if nr.Status != "running" && nr.Status != "pending_input" {
+			return
+		}
+		if count > maxConsecutiveNodeInterrupts {
+			nr.Status = "failed"
+			nr.Activity = ""
+			nr.RecoveryState = domain.RunRecoveryNone
+			nr.Error = fmt.Sprintf("节点连续中断 %d 次（上限 %d），已停止自动恢复；请排查沙箱或工作区后重跑本节点", count, maxConsecutiveNodeInterrupts)
+			nr.FinishedAt = time.Now().UTC()
+			e.event(r, nodeID, "node.failed", nr.Error)
 			return
 		}
 		resetNodeForResume(r, nr, "沙箱执行中断，等待恢复")
