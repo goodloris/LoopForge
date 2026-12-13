@@ -130,7 +130,7 @@ func TestRequeueInterruptedNodeFailsAfterConsecutiveLimit(t *testing.T) {
 	for i := 1; i <= maxConsecutiveNodeInterrupts+1; i++ {
 		// Every resume restarts the same attempt.
 		e.updateRun(r.ID, func(current *domain.Run) { current.Nodes["node"].Status = "running" })
-		e.requeueInterruptedNode(context.Background(), r.ID, "node", 1, owned.Generation)
+		e.requeueInterruptedNode(context.Background(), r.ID, "node", 1, owned.Generation, errors.New("Error response from daemon: No such exec instance: abc"))
 		got, _ := s.RunState(r.ID)
 		nr := got.Nodes["node"]
 		if i <= maxConsecutiveNodeInterrupts {
@@ -156,5 +156,41 @@ func TestInterruptRequeueBackoffGrows(t *testing.T) {
 			t.Fatalf("backoff(%d)=%s after %s", n, d, prev)
 		}
 		prev = d
+	}
+}
+
+func TestRequeueInterruptedNodeRecordsRedactedError(t *testing.T) {
+	t.Parallel()
+	s, _ := repo.OpenTest()
+	defer s.Close()
+	e := leaseEngine(t, s, "owner")
+	r := leaseRun(t, s, "run-interrupt-cause", "running", "running")
+	r.Nodes["node"].Attempt = 1
+	if err := s.PutRun(r); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := e.acquireLease(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("Error response from daemon: No such container: ws-1 (fetch https://bot:hunter2secret@git.example.com/repo.git, Authorization: Bearer abcdefghijklmnopqrstuvwxyz) " + strings.Repeat("x", 2000))
+	e.requeueInterruptedNode(context.Background(), r.ID, "node", 1, owned.Generation, cause)
+	got, _ := s.Run(r.ID)
+	var msg string
+	for _, ev := range got.Events {
+		if ev.Type == "node.interrupted" {
+			msg = ev.Message
+		}
+	}
+	if !strings.Contains(msg, "No such container: ws-1") {
+		t.Fatalf("interrupt event lost the cause: %q", msg)
+	}
+	for _, secret := range []string{"hunter2secret", "abcdefghijklmnopqrstuvwxyz"} {
+		if strings.Contains(msg, secret) {
+			t.Fatalf("interrupt event leaked %q: %q", secret, msg)
+		}
+	}
+	if n := len([]rune(msg)); n > interruptErrorSummaryRunes+64 {
+		t.Fatalf("interrupt event is %d runes, want it truncated", n)
 	}
 }

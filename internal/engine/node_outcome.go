@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 
@@ -366,8 +368,39 @@ func (e *Engine) forgetNodeInterrupts(runID string) {
 	}
 }
 
-func (e *Engine) requeueInterruptedNode(ctx context.Context, runID, nodeID string, attempt, generation int) {
+// interruptErrorSummaryRunes bounds the cause recorded with an interrupt.
+const interruptErrorSummaryRunes = 300
+
+var interruptSecretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}`),
+	regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})`),
+	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{16,}`),
+	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`),
+	regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
+}
+
+// interruptErrorSummary is the one-line, redacted and truncated cause of an
+// interrupt, for the run event and the worker log.
+func interruptErrorSummary(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := gitwork.Redact(err.Error())
+	for _, pattern := range interruptSecretPatterns {
+		text = pattern.ReplaceAllString(text, "[redacted]")
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if runes := []rune(text); len(runes) > interruptErrorSummaryRunes {
+		text = string(runes[:interruptErrorSummaryRunes]) + "…"
+	}
+	return text
+}
+
+func (e *Engine) requeueInterruptedNode(ctx context.Context, runID, nodeID string, attempt, generation int, cause error) {
 	count := e.noteNodeInterrupt(nodeInterruptKey{runID: runID, nodeID: nodeID, generation: generation, attempt: attempt})
+	summary := interruptErrorSummary(cause)
+	log.Printf("run %s node %s attempt %d interrupted (%d/%d consecutive): %s", runID, nodeID, attempt, count, maxConsecutiveNodeInterrupts, summary)
 	if count <= maxConsecutiveNodeInterrupts {
 		// Wait while the node is still running, so the scheduler does not pick
 		// it again and a pause or cancel ends the wait.
@@ -393,14 +426,18 @@ func (e *Engine) requeueInterruptedNode(ctx context.Context, runID, nodeID strin
 			nr.Status = "failed"
 			nr.Activity = ""
 			nr.RecoveryState = domain.RunRecoveryNone
-			nr.Error = fmt.Sprintf("节点连续中断 %d 次（上限 %d），已停止自动恢复；请排查沙箱或工作区后重跑本节点", count, maxConsecutiveNodeInterrupts)
+			nr.Error = fmt.Sprintf("节点连续中断 %d 次（上限 %d），已停止自动恢复；请排查沙箱或工作区后重跑本节点。最近一次中断原因：%s", count, maxConsecutiveNodeInterrupts, summary)
 			nr.FinishedAt = time.Now().UTC()
 			e.event(r, nodeID, "node.failed", nr.Error)
 			return
 		}
 		resetNodeForResume(r, nr, "沙箱执行中断，等待恢复")
 		r.Status = "running"
-		e.event(r, nodeID, "node.interrupted", "执行中断，节点已挂起等待恢复")
+		msg := "执行中断，节点已挂起等待恢复"
+		if summary != "" {
+			msg += "：" + summary
+		}
+		e.event(r, nodeID, "node.interrupted", msg)
 	})
 }
 

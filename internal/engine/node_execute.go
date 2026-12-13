@@ -588,7 +588,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		if runtime.IsSandboxInterrupt(err) {
-			e.requeueInterruptedNode(ctx, runID, node.ID, executionAttempt, executionGeneration)
+			e.requeueInterruptedNode(ctx, runID, node.ID, executionAttempt, executionGeneration, err)
 			return
 		}
 		e.nodeFailedAt(runID, node, executionAttempt, executionGeneration, err, allowReject)
@@ -1508,7 +1508,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, executionAttempt, executionGeneration, sb.Workspace(), outputs, output)
 		if ctx.Err() != nil || runtime.IsSandboxInterrupt(err) {
 			if ctx.Err() == nil {
-				e.requeueInterruptedNode(ctx, runID, node.ID, executionAttempt, executionGeneration)
+				e.requeueInterruptedNode(ctx, runID, node.ID, executionAttempt, executionGeneration, err)
 			}
 			return
 		}

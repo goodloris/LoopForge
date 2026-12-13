@@ -770,7 +770,7 @@ func TestSandboxInterruptRequeuesNodeWithoutFailing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.requeueInterruptedNode(context.Background(), r.ID, "node", r.Nodes["node"].Attempt, owned.Generation)
+	e.requeueInterruptedNode(context.Background(), r.ID, "node", r.Nodes["node"].Attempt, owned.Generation, errors.New("no such exec instance"))
 	got, _ := s.RunState(r.ID)
 	if got.Status != "running" || got.Nodes["node"].Status != "pending" || got.Nodes["node"].Error != "" {
 		t.Fatalf("interrupt should requeue: %+v", got.Nodes["node"])
