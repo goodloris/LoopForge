@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,14 @@ import (
 const (
 	agentToolCatalogTTL     = 60 * time.Second
 	agentToolSessionMCPName = "agentflow_session"
+	// agentToolCatalogBudget bounds how long one catalog build waits for
+	// upstream MCP tool lists, all fetched in parallel. A CLI such as Kiro
+	// sends its first prompt before a slow tools/list returns, and the model
+	// then has no platform tools at all. An upstream that misses the budget is
+	// left out of this answer while its fetch continues in the background.
+	agentToolCatalogBudget = 500 * time.Millisecond
+	// agentToolUpstreamListTimeout bounds one background upstream fetch.
+	agentToolUpstreamListTimeout = 20 * time.Second
 )
 
 var (
@@ -40,8 +49,17 @@ type agentToolDescriptor struct {
 }
 
 type agentToolCatalogCache struct {
-	mu    sync.Mutex
-	items map[string]agentToolCatalogCacheEntry
+	mu       sync.Mutex
+	items    map[string]agentToolCatalogCacheEntry
+	inflight map[string]*agentToolUpstreamFetch
+}
+
+// agentToolUpstreamFetch is one upstream tools/list shared by every catalog
+// build that needs the same server while it runs.
+type agentToolUpstreamFetch struct {
+	done  chan struct{}
+	tools []mcpclient.Tool
+	err   error
 }
 
 type agentToolCatalogCacheEntry struct {
@@ -279,20 +297,21 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 			}
 		}
 		out = append(out, workspacePlatformDraftTools(session)...)
+		var selected []domain.MCPServerDefinition
 		for _, server := range session.MCPServers {
-			if !session.SelectedMCPIDs[server.ID] {
-				continue
+			if session.SelectedMCPIDs[server.ID] && classifyClarifyMCP(server) != "agentflow" {
+				selected = append(selected, server)
 			}
+		}
+		upstream := h.upstreamCatalogs(ctx, session, selected)
+		for _, server := range selected {
 			kind := classifyClarifyMCP(server)
-			if kind == "agentflow" {
-				continue
-			}
 			prefix := kind
 			if kind == "other" {
 				prefix = sanitizeAgentToolNamespace(server.ID, server.Name)
 			}
-			tools, err := h.listUpstreamTools(ctx, session, server)
-			if err != nil {
+			tools, pending, err := upstream[server.ID].tools, upstream[server.ID].pending, upstream[server.ID].err
+			if err != nil || pending {
 				continue
 			}
 			for _, tool := range tools {
@@ -325,13 +344,24 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 		out = append(out, clarifySourceTools...)
 	}
 	seen := map[string]bool{}
+	upstream := h.upstreamCatalogs(ctx, session, session.MCPServers)
+	complete := true
 	for _, server := range session.MCPServers {
 		kind := classifyClarifyMCP(server)
 		prefix := kind
 		if kind == "other" {
 			prefix = sanitizeAgentToolNamespace(server.ID, server.Name)
 		}
-		tools, err := h.listUpstreamTools(ctx, session, server)
+		result := upstream[server.ID]
+		if result.pending {
+			// Not cached on the session below, so a later tools/list picks
+			// the tools up once the background fetch lands.
+			complete = false
+			logAgentToolEvent("catalog-pending", "mode="+string(session.Mode), "kind="+kind, "server="+server.ID)
+			session.diagnostics().platform("mcp.upstream_catalog_pending", fmt.Sprintf("外部 MCP 服务 %s（%s）未在 %dms 内返回工具列表，本次先跳过，后台继续拉取", server.Name, kind, agentToolCatalogBudget.Milliseconds()), session.User)
+			continue
+		}
+		tools, err := result.tools, result.err
 		if err != nil {
 			logAgentToolEvent("catalog-hide", "mode="+string(session.Mode), "kind="+kind, "err="+truncateRunes(err.Error(), 120))
 			session.diagnostics().platform("mcp.upstream_catalog_failed", "外部 MCP 服务 "+server.Name+"（"+kind+"）拉取工具列表失败："+err.Error(), session.User)
@@ -427,32 +457,122 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 	out = append(out, h.knowledgeReferenceCatalog(ctx, session)...)
 	out = append(out, mainBotBrowserTools(session)...)
 	out = append(out, terminalToolDescriptors(session.Mode, session.ExecMode)...)
-	session.mu.Lock()
-	session.catalog = append([]agentToolDescriptor{}, out...)
-	session.mu.Unlock()
+	if complete {
+		session.mu.Lock()
+		session.catalog = append([]agentToolDescriptor{}, out...)
+		session.mu.Unlock()
+	}
 	return out
 }
 
-func (h *agentToolGateway) listUpstreamTools(ctx context.Context, session *AgentToolSession, server domain.MCPServerDefinition) ([]mcpclient.Tool, error) {
-	key := strings.TrimSpace(server.ID) + "|" + strings.TrimSpace(server.URL)
-	if tools, ok := agentToolUpstreamCache.get(key); ok {
-		return tools, nil
+type agentToolUpstreamResult struct {
+	tools   []mcpclient.Tool
+	err     error
+	pending bool
+}
+
+// upstreamCatalogs fetches the tool lists of servers in parallel and waits at
+// most agentToolCatalogBudget in total. A server still fetching is reported
+// pending; its fetch finishes in the background and fills the cache.
+func (h *agentToolGateway) upstreamCatalogs(ctx context.Context, session *AgentToolSession, servers []domain.MCPServerDefinition) map[string]agentToolUpstreamResult {
+	out := make(map[string]agentToolUpstreamResult, len(servers))
+	if len(servers) == 0 {
+		return out
 	}
+	deadline := time.Now().Add(agentToolCatalogBudget)
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	for _, server := range servers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tools, pending, err := h.listUpstreamTools(ctx, session, server, time.Until(deadline))
+			mu.Lock()
+			out[server.ID] = agentToolUpstreamResult{tools: tools, err: err, pending: pending}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// listUpstreamTools returns the server's tools from the cache, or waits up to
+// wait for a fetch. A stale cache entry is returned at once and refreshed in
+// the background. pending reports a fetch that is still running.
+func (h *agentToolGateway) listUpstreamTools(ctx context.Context, session *AgentToolSession, server domain.MCPServerDefinition, wait time.Duration) ([]mcpclient.Tool, bool, error) {
+	key := strings.TrimSpace(server.ID) + "|" + strings.TrimSpace(server.URL)
 	caller := session.User
 	if server.Scope != "personal" && session.Mode == AgentToolClarify {
 		caller = h.clarifyMCPUser(domain.Issue{ProjectID: session.ProjectID}, session.User)
 	}
-	bound, err := bindAssistantMCP(h.repo, server, caller)
-	if err != nil {
-		return nil, err
+	// The fetch outlives this request when it misses the budget.
+	fetchCtx := context.WithoutCancel(ctx)
+	return agentToolUpstreamCache.toolsWithin(key, wait, func() ([]mcpclient.Tool, error) {
+		bound, err := bindAssistantMCP(h.repo, server, caller)
+		if err != nil {
+			return nil, err
+		}
+		listCtx, cancel := context.WithTimeout(fetchCtx, agentToolUpstreamListTimeout)
+		defer cancel()
+		return mcpclient.New(bound.URL, bound.Headers).WithTimeout(agentToolUpstreamListTimeout).ListToolsContext(listCtx)
+	})
+}
+
+// toolsWithin serves key from the cache, refreshing a stale entry in the
+// background, or starts (or joins) a fetch and waits at most wait for it.
+func (c *agentToolCatalogCache) toolsWithin(key string, wait time.Duration, list func() ([]mcpclient.Tool, error)) ([]mcpclient.Tool, bool, error) {
+	c.mu.Lock()
+	item, cached := c.items[key]
+	if cached && time.Now().Before(item.expiresAt) {
+		c.mu.Unlock()
+		return item.tools, false, nil
 	}
-	client := mcpclient.New(bound.URL, bound.Headers).WithTimeout(20 * time.Second)
-	tools, err := client.ListToolsContext(ctx)
-	if err != nil {
-		return nil, err
+	flight := c.startFetchLocked(key, list)
+	c.mu.Unlock()
+	if cached {
+		return item.tools, false, nil
 	}
-	agentToolUpstreamCache.put(key, tools)
-	return tools, nil
+	if wait <= 0 {
+		select {
+		case <-flight.done:
+			return flight.tools, false, flight.err
+		default:
+			return nil, true, nil
+		}
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-flight.done:
+		return flight.tools, false, flight.err
+	case <-timer.C:
+		return nil, true, nil
+	}
+}
+
+func (c *agentToolCatalogCache) startFetchLocked(key string, list func() ([]mcpclient.Tool, error)) *agentToolUpstreamFetch {
+	if flight, ok := c.inflight[key]; ok {
+		return flight
+	}
+	if c.inflight == nil {
+		c.inflight = map[string]*agentToolUpstreamFetch{}
+	}
+	flight := &agentToolUpstreamFetch{done: make(chan struct{})}
+	c.inflight[key] = flight
+	go func() {
+		tools, err := list()
+		if err == nil {
+			c.put(key, tools)
+		}
+		c.mu.Lock()
+		delete(c.inflight, key)
+		c.mu.Unlock()
+		flight.tools, flight.err = tools, err
+		close(flight.done)
+	}()
+	return flight
 }
 
 func (c *agentToolCatalogCache) get(key string) ([]mcpclient.Tool, bool) {
