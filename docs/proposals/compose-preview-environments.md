@@ -29,11 +29,13 @@
 - URL：`AGENTFLOW_COMPOSE_PREVIEW_BASE_URL` 模板中的 `{id}` 替换为 envId，例如 `http://{id}.192-0-2-10.sslip.io:8088`（sslip 必须用短横线 IP，点分写法会被误解析）。
 - compose 项目名 `lf-<envId>`；Caddy 路由文件 `<root>/caddy/routes/<envId>.caddy`。
 
-## 4. 仓库约定（`.loopforge/preview/compose.yaml`）
+## 4. 仓库约定（`.loopool/preview/compose.yaml`）
+
+改名兼容：仓库里只有改名前的 `.loopforge/preview/compose.yaml` 时照常部署它（两者都有时用 `.loopool` 的）；LOOP 里显式保存的旧默认路径按同样规则查找。控制面检查推送的提交里有哪个文件，并把找到的路径下发给 runner。
 
 参考 merchant-hub MR !18。
 
-- 顶层 `x-loopforge-preview: {service: <入口服务>, port: <容器端口>}`，必填。
+- 顶层 `x-loopool-preview: {service: <入口服务>, port: <容器端口>}`，必填；没有时读改名前的 `x-loopforge-preview`。
 - 平台注入 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD` 两个环境变量（compose 插值）。
 - 校验拒绝（`docker compose config --format json` 的结果上检查）：`ports`、`privileged`、`cap_add`、`devices`、`container_name`、`userns_mode`、`cgroup_parent`、`network_mode`/`pid`/`ipc`/`uts` 为 host 或 `container:`、非 `volume` 类型挂载、`external` 网络、`external` 或带 `driver_opts` 的卷。任何一项违规都不启动。
 - 平台生成覆盖文件（每个服务）：`mem_limit: 2g`、`cpus: 2`、`pids_limit: 512`、`security_opt: [no-new-privileges:true]`；`default` 网络 `internal: true`；只有入口服务额外接入 `lf-edge-<envId>`（external）并带别名 `lf-<envId>`。
@@ -50,6 +52,7 @@
   2. 否则 `X-Forwarded-Uri` 里有 `__lf=<ticket>` 且票据有效、envId 匹配、未用过 → 302 到去掉 `__lf` 的 URI + Set-Cookie；
   3. 其余 → 401。
 - 签发：`POST /api/preview-envs/:id/ticket`，要求调用者对该环境所属项目有读权限，返回 `{url}`（`<baseUrl>/?__lf=<ticket>`）。
+- 公开访问开关（`compose_preview_hosts.public_access`，默认开启；环境变量配置时为 `AGENTFLOW_COMPOSE_PREVIEW_PUBLIC`，`false`/`0`/`no`/`off` 关闭）：开启时 verify 对已拿到密钥的预览主机上的所有请求返回 200（仍记录最后访问时间），持票据的请求照常换 cookie。Caddy 路由不变，切换无需重新部署。runner 从心跳响应的 `previewPublic` 得知开关（只发给当前预览主机），变化后立即补发心跳并上报 `previewHost.publicAccess`；控制面只有在主机上报已生效后，列表才返回 `public: true`、`POST .../ticket` 才返回不带票据的 `{url, public: true}`，旧 runner 不上报因而继续走票据。切换不改 `version` 与密钥。`PUT /api/runners/{id}/preview-host/public`（平台管理员，`{"public": bool}`）。迁移 `migrations/069_compose_preview_public_access.sql` 与 PostgreSQL 版，AutoMigrate 也会加。
 - 应用自身登录（如 merchant-hub）在网关之后，互不影响。管理员密码由控制面为每个环境随机生成，随部署注入，对有读权限的用户可见。
   `ponytail:` 密码明文存库，仅限 sandbox 预览环境；接入凭据加密存储后再迁移。
 
@@ -57,7 +60,7 @@
 
 域常量：`RunnerTaskActionPreviewDeploy = "preview_deploy"`、`RunnerTaskActionPreviewTeardown = "preview_teardown"`，新增 `RunnerVersionComposePreview`（下一个 runner 版本），旧 runner 被调度时给出可读的升级提示。
 
-`RunnerTask.Preview *RunnerPreviewSpec`：`EnvID`、`ComposeFile`（相对仓库根，默认 `.loopforge/preview/compose.yaml`）、`Host`（URL 的 host，不含端口）、`Env map[string]string`（注入的插值变量）、`Ref`（分支）、`SHA`。仓库与 git 凭据复用 `Invocation.Repositories` / `GitHTTPUserID` / `GitSSHUserID`，与 `align_baseline` 相同。
+`RunnerTask.Preview *RunnerPreviewSpec`：`EnvID`、`ComposeFile`（相对仓库根，控制面下发提交里实际存在的文件；为空或为默认值时 runner 依次找 `.loopool/preview/compose.yaml`、`.loopforge/preview/compose.yaml`）、`Host`（URL 的 host，不含端口）、`Env map[string]string`（注入的插值变量）、`Ref`（分支）、`SHA`。仓库与 git 凭据复用 `Invocation.Repositories` / `GitHTTPUserID` / `GitSSHUserID`，与 `align_baseline` 相同。
 
 runner 配置：`LOOPFORGE_PREVIEW_ROOT`（默认 `/srv/lfpreview`）、`LOOPFORGE_PREVIEW_CADDY`（Caddy 容器名，默认 `lf-caddy`）、`LOOPFORGE_PREVIEW_AUTH_ADDR`、`LOOPFORGE_PREVIEW_SECRET`、`LOOPFORGE_PREVIEW_AUTH_UPSTREAM`（写进 Caddy 路由的 verify 地址，默认 `host.docker.internal:9001`）。
 

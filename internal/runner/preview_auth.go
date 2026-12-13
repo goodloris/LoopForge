@@ -27,6 +27,9 @@ type previewAuth struct {
 	previous atomic.Pointer[graceSecret]
 	nonces   *previewenv.Nonces
 	now      func() time.Time
+	// public lets every request through once a secret is loaded (the
+	// platform's public access switch); tickets still set the cookie.
+	public atomic.Bool
 
 	mu     sync.Mutex
 	access map[string]time.Time // envId -> last authorized request
@@ -79,6 +82,9 @@ func (a *previewAuth) cookieValid(secret []byte, cookie, envID string, now time.
 
 func (a *previewAuth) ready() bool { return a != nil && a.secret.Load() != nil }
 
+// publicAccess reports whether every request is let through now.
+func (a *previewAuth) publicAccess() bool { return a.ready() && a.public.Load() }
+
 func (a *previewAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/verify" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		http.NotFound(w, r)
@@ -115,6 +121,11 @@ func (a *previewAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusFound)
 			return
 		}
+	}
+	if a.public.Load() && envID != "" {
+		a.touch(envID, now)
+		w.WriteHeader(http.StatusOK)
+		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)

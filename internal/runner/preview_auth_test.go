@@ -154,3 +154,49 @@ func TestStartPreviewAuthConfigErrors(t *testing.T) {
 		t.Fatalf("valid config: %v", err)
 	}
 }
+
+// The public access switch lets requests without a ticket or cookie
+// through, but only once a secret is loaded (the runner is the chosen
+// preview host); a ticket still sets the cookie and strips itself from the URL.
+func TestPreviewAuthPublicAccess(t *testing.T) {
+	d := &Daemon{heartbeatWake: make(chan struct{}, 1), previewAuth: newPreviewAuth(nil)}
+	status := func(env, uri string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/verify?env="+env, nil)
+		req.Header.Set("X-Forwarded-Uri", uri)
+		rec := httptest.NewRecorder()
+		d.previewAuth.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	d.applyPreviewPublic(true)
+	if status("pe-a", "/") != http.StatusServiceUnavailable || d.previewAuth.publicAccess() {
+		t.Fatal("public access without a secret")
+	}
+	select {
+	case <-d.heartbeatWake:
+	default:
+		t.Fatal("a switch change must report at once")
+	}
+	secret := []byte(strings.Repeat("k", previewenv.MinSecretLen))
+	d.previewAuth.setSecret(secret)
+	if status("pe-a", "/orders") != http.StatusOK || !d.previewAuth.publicAccess() {
+		t.Fatal("public access refused a plain request")
+	}
+	if status("", "/") != http.StatusUnauthorized {
+		t.Fatal("public access without an env id")
+	}
+	ticket, _ := previewenv.MintTicket(secret, "pe-a", time.Now())
+	if status("pe-a", "/?"+previewenv.TicketParam+"="+ticket) != http.StatusFound {
+		t.Fatal("ticket no longer exchanged in public mode")
+	}
+	d.applyPreviewPublic(true) // unchanged: no extra heartbeat
+	select {
+	case <-d.heartbeatWake:
+		t.Fatal("unchanged switch woke the heartbeat")
+	default:
+	}
+	d.applyPreviewPublic(false)
+	if status("pe-a", "/") != http.StatusUnauthorized || d.previewAuth.publicAccess() {
+		t.Fatal("public access stayed on")
+	}
+}

@@ -33,7 +33,11 @@ type RunnerPreviewHost struct {
 	ConfigVersion int64 `json:"configVersion,omitempty"`
 	// SecretSource is PreviewSecretExplicit when LOOPFORGE_PREVIEW_SECRET is
 	// set: the runner never takes the platform secret then.
-	SecretSource string    `json:"secretSource,omitempty"`
+	SecretSource string `json:"secretSource,omitempty"`
+	// PublicAccess is set while the verify listener lets every request
+	// through (the platform's public access switch), so preview URLs open
+	// without a ticket. Runners without the switch never report it.
+	PublicAccess bool      `json:"publicAccess,omitempty"`
 	Error        string    `json:"error,omitempty"`
 	ReportedAt   time.Time `json:"reportedAt,omitempty"`
 }
@@ -45,10 +49,13 @@ type ComposePreviewHost struct {
 	BaseURL  string `json:"baseUrl"`
 	Secret   string `json:"-"`
 	// PreviousSecret is set only within the rotation grace window.
-	PreviousSecret string    `json:"-"`
-	Version        int64     `json:"version"`
-	UpdatedBy      int64     `json:"updatedBy,omitempty"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	PreviousSecret string `json:"-"`
+	// Public lets anyone with a preview URL open it, without the one-time
+	// ticket from the platform. On by default.
+	Public    bool      `json:"public"`
+	Version   int64     `json:"version"`
+	UpdatedBy int64     `json:"updatedBy,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // DefaultPreviewBaseURL is the sslip.io URL template for a host IP and edge

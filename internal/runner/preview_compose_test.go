@@ -12,6 +12,8 @@ import (
 
 // The fixture is `docker compose config --format json --no-normalize` of
 // merchant-hub's .loopforge/preview/compose.yaml with the checkout at /src.
+// It predates the .loopool rename, so it also covers the legacy
+// x-loopforge-preview key.
 func loadMerchantHubConfig(t *testing.T) map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/preview-merchant-hub.config.json")
@@ -106,10 +108,10 @@ func TestValidatePreviewComposeRejects(t *testing.T) {
 		{"configs", `{"top":{"configs":{"c":{"file":"/etc/hosts"}}}}`, "top level: configs is not allowed"},
 		{"secrets", `{"top":{"secrets":{"s":{"file":"/root/.ssh/id_rsa"}}}}`, "top level: secrets is not allowed"},
 		{"models", `{"top":{"models":{"m":{"model":"x"}}}}`, "top level: models is not allowed"},
-		{"missing meta", `{"top":{"x-loopforge-preview":null}}`, "x-loopforge-preview is required"},
-		{"unknown entry", `{"top":{"x-loopforge-preview":{"service":"api","port":80}}}`, `service "api" is not a service`},
-		{"string port", `{"top":{"x-loopforge-preview":{"service":"web","port":"80"}}}`, "port must be an integer"},
-		{"port out of range", `{"top":{"x-loopforge-preview":{"service":"web","port":70000}}}`, "port must be an integer"},
+		{"missing meta", `{"top":{"x-loopool-preview":null}}`, "x-loopool-preview is required"},
+		{"unknown entry", `{"top":{"x-loopool-preview":{"service":"api","port":80}}}`, `service "api" is not a service`},
+		{"string port", `{"top":{"x-loopool-preview":{"service":"web","port":"80"}}}`, "port must be an integer"},
+		{"port out of range", `{"top":{"x-loopool-preview":{"service":"web","port":70000}}}`, "port must be an integer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -144,6 +146,25 @@ func TestValidatePreviewComposeRejects(t *testing.T) {
 	}
 }
 
+// x-loopool-preview wins over the legacy x-loopforge-preview; the legacy key
+// alone still names the entry service, and its problems are reported under
+// its own name.
+func TestValidatePreviewComposeMetaKeys(t *testing.T) {
+	cfg := minimalPreviewConfig(t)
+	cfg["x-loopforge-preview"] = map[string]any{"service": "missing", "port": float64(1)}
+	if target, errs := validatePreviewCompose(cfg, previewPathWithin("/src")); len(errs) > 0 || target.Service != "web" || target.Port != 80 {
+		t.Fatalf("both keys = %+v %v", target, errs)
+	}
+	delete(cfg, "x-loopool-preview")
+	if _, errs := validatePreviewCompose(cfg, previewPathWithin("/src")); len(errs) != 1 || !strings.Contains(errs[0], `x-loopforge-preview.service "missing"`) {
+		t.Fatalf("legacy key errors = %v", errs)
+	}
+	delete(cfg, "x-loopforge-preview")
+	if _, errs := validatePreviewCompose(cfg, previewPathWithin("/src")); len(errs) == 0 || !strings.Contains(errs[0], "x-loopool-preview is required") {
+		t.Fatalf("no key errors = %v", errs)
+	}
+}
+
 func TestValidatePreviewComposeAllowsListedKeys(t *testing.T) {
 	cfg := minimalPreviewConfig(t)
 	web := cfg["services"].(map[string]any)["web"].(map[string]any)
@@ -170,7 +191,7 @@ func minimalPreviewConfig(t *testing.T) map[string]any {
 	t.Helper()
 	var cfg map[string]any
 	raw := `{
-	  "x-loopforge-preview": {"service": "web", "port": 80},
+	  "x-loopool-preview": {"service": "web", "port": 80},
 	  "services": {"web": {"image": "nginx:alpine", "expose": ["80"],
 	    "build": {"context": "/src", "dockerfile": "Dockerfile"},
 	    "volumes": [{"type": "volume", "source": "data", "target": "/d"}]}},

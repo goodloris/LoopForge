@@ -26,8 +26,10 @@ for actor in "${actors[@]}"; do
     migrations/033_generic_sop_mr_node.sql \
     migrations/038_generic_sop_host_credentials.sql \
     migrations/054_run_artifacts_content_mediumtext.sql \
-    migrations/057_loop_terminology.sql "$fixture/migrations/"
-  cp migrations/postgres/038_generic_sop_host_credentials.sql migrations/postgres/057_loop_terminology.sql "$fixture/migrations/postgres/"
+    migrations/057_loop_terminology.sql \
+    migrations/068_loopool_verify_gate.sql "$fixture/migrations/"
+  cp migrations/postgres/038_generic_sop_host_credentials.sql migrations/postgres/057_loop_terminology.sql \
+    migrations/postgres/068_loopool_verify_gate.sql "$fixture/migrations/postgres/"
   cp migrations/seed/*.sql "$fixture/migrations/seed/"
   cp migrations/postgres/001_baseline_extensions.sql "$fixture/migrations/postgres/"
   cp migrations/postgres/seed/*.sql "$fixture/migrations/postgres/seed/"

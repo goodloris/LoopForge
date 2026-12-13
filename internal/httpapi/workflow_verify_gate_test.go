@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -18,7 +19,8 @@ type verifyGateBody struct {
 }
 
 // GET /api/workflows/:id/verify-gate tells the UI whether the SOP's test gate
-// will find .loopforge/verify, and degrades to unknown instead of failing.
+// will find .loopool/verify (or the pre-rename .loopforge/verify), and
+// degrades to unknown instead of failing.
 func TestWorkflowVerifyGateReportsTargetBranchFile(t *testing.T) {
 	st, err := repo.OpenTest()
 	if err != nil {
@@ -56,6 +58,7 @@ func TestWorkflowVerifyGateReportsTargetBranchFile(t *testing.T) {
 	for _, r := range []domain.Repository{
 		{ID: "with", ProjectID: "shop", Provider: "github", Name: "with", GongfengProjectID: "github:example/with", DefaultBranch: "main"},
 		{ID: "without", ProjectID: "shop", Provider: "github", Name: "without", GongfengProjectID: "github:example/without", DefaultBranch: "develop"},
+		{ID: "legacy", ProjectID: "shop", Provider: "github", Name: "legacy", GongfengProjectID: "github:example/legacy", DefaultBranch: "main"},
 		{ID: "hidden", ProjectID: "shop", Provider: "github", Name: "hidden", GongfengProjectID: "github:example/hidden", DefaultBranch: "main"},
 		{ID: "ssh", ProjectID: "shop", Provider: domain.RepositoryProviderSSH, Name: "ssh", CloneURL: "git@git.example:team/ssh.git", DefaultBranch: "main"},
 	} {
@@ -71,11 +74,12 @@ func TestWorkflowVerifyGateReportsTargetBranchFile(t *testing.T) {
 			t.Errorf("GitHub read without the owner token: %s", r.URL)
 		}
 		switch r.URL.Path + "?" + r.URL.RawQuery {
-		case "/repos/example/with/contents/.loopforge/verify?ref=main":
+		case "/repos/example/with/contents/.loopool/verify?ref=main", "/repos/example/legacy/contents/.loopforge/verify?ref=main":
 			_, _ = w.Write([]byte(`{"type":"file"}`))
-		case "/repos/example/without/contents/.loopforge/verify?ref=develop", "/repos/example/without?":
-			if r.URL.Path == "/repos/example/without" {
-				_, _ = w.Write([]byte(`{"full_name":"example/without"}`))
+		case "/repos/example/without/contents/.loopool/verify?ref=develop", "/repos/example/without/contents/.loopforge/verify?ref=develop",
+			"/repos/example/legacy/contents/.loopool/verify?ref=main", "/repos/example/without?", "/repos/example/legacy?":
+			if r.URL.Path == "/repos/example/without" || r.URL.Path == "/repos/example/legacy" {
+				_, _ = w.Write([]byte(`{"full_name":"` + strings.TrimPrefix(r.URL.Path, "/repos/") + `"}`))
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
@@ -97,7 +101,7 @@ func TestWorkflowVerifyGateReportsTargetBranchFile(t *testing.T) {
 	for _, repo := range got.Repositories {
 		status[repo.ID] = repo.Status + "@" + repo.Branch
 	}
-	want := map[string]string{"with": "configured@main", "without": "missing@develop", "hidden": "unknown@main", "ssh": "unknown@main"}
+	want := map[string]string{"with": "configured@main", "legacy": "configured@main", "without": "missing@develop", "hidden": "unknown@main", "ssh": "unknown@main"}
 	if !got.Gate || len(status) != len(want) {
 		t.Fatalf("gate=%v repositories=%v", got.Gate, status)
 	}

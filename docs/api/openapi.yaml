@@ -3832,7 +3832,7 @@ paths:
     post:
       tags: [Runs]
       operationId: createPreviewEnvironmentTicket
-      description: Issues an access credential. Mints a one-time ticket (valid 120 seconds) and returns the environment URL that carries it; the preview gateway exchanges the ticket for an 8-hour cookie scoped to that environment host. Requires project read access (platform administrators or the run's responsible user for environments without a project); the environment must be ready.
+      description: Issues an access credential. Mints a one-time ticket (valid 120 seconds) and returns the environment URL that carries it; the preview gateway exchanges the ticket for an 8-hour cookie scoped to that environment host. With public access on (the preview host's switch, applied by the host) it returns the plain environment URL and public true instead, since the gateway lets every request through. Requires project read access (platform administrators or the run's responsible user for environments without a project); the environment must be ready.
       responses:
         "200":
           description: URL that opens the preview
@@ -3842,7 +3842,8 @@ paths:
                 type: object
                 required: [url]
                 properties:
-                  url: {type: string, description: "<environment URL>/?__lf=<ticket>"}
+                  url: {type: string, description: "<environment URL>/?__lf=<ticket>, or <environment URL>/ with public access"}
+                  public: {type: boolean, description: The URL opens without a ticket (public access)}
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3948,6 +3949,32 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/PreviewHost"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/runners/{runnerId}/preview-host/public:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    put:
+      tags: [Runs]
+      operationId: setPreviewHostPublic
+      description: "Turn public access on or off for the preview host (platform administrators). On: anyone who can reach the preview host and has an environment URL opens it directly; off: environments open through the one-time ticket. The configuration version and secret stay; the runner follows on its next heartbeat. 409 while AGENTFLOW_COMPOSE_PREVIEW_* configures the host (set AGENTFLOW_COMPOSE_PREVIEW_PUBLIC there) or when the runner is not the current host."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [public]
+              properties:
+                public: {type: boolean}
+      responses:
+        "200":
+          $ref: "#/components/responses/PreviewHost"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
@@ -5640,6 +5667,7 @@ components:
             required: [enabled, adminUser, items]
             properties:
               enabled: {type: boolean, description: Whether compose previews are configured on this instance}
+              public: {type: boolean, description: "Public access is on and the preview host applies it: environment URLs open directly, without a ticket"}
               reason: {type: string, description: Why compose previews are disabled}
               adminUser: {type: string, description: Application account the admin password belongs to (preview)}
               items:
@@ -5849,6 +5877,8 @@ components:
         runner: {type: object, additionalProperties: true, description: "The host runner with its reported previewHost {hostIp, edgePort, caddyRunning, verify, configVersion, error, reportedAt}"}
         baseUrl: {type: string}
         secretSet: {type: boolean}
+        public: {type: boolean, description: "Public access switch (on by default; AGENTFLOW_COMPOSE_PREVIEW_PUBLIC=false turns it off for environment configuration): the preview gateway lets every request through, so preview URLs open without a ticket"}
+        publicActive: {type: boolean, description: The preview host reported that it applies public access (it learns the switch from its heartbeat response)}
         version: {type: integer, format: int64, description: Grows whenever the runner must fetch the secret again}
         updatedAt: {type: string, format: date-time}
         canManage: {type: boolean}

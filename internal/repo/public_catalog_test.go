@@ -300,7 +300,7 @@ func TestPublicMRGateRequiresTheRunWorkBranchPushed(t *testing.T) {
 }
 
 // D4/D15: 独立评审 and 测试验证 rework 开发实现, and the test role's verdict is
-// checked by the exit code of .loopforge/verify, not by the Agent's word.
+// checked by the exit code of .loopool/verify, not by the Agent's word.
 func TestPublicCodeSOPsReworkImplementAndGateTestsOnExitCode(t *testing.T) {
 	templates := publicCatalogTemplates(t)
 	for _, id := range []string{GenericBackendDeliveryWorkflowID, GenericFrontendDeliveryWorkflowID, "issue-fix-production"} {
@@ -319,7 +319,7 @@ func TestPublicCodeSOPsReworkImplementAndGateTestsOnExitCode(t *testing.T) {
 				t.Errorf("%s: %s needs maxReworks 2 and the default reject policy, got %d %q", id, nodeID, node.MaxReworks, node.OnFailure)
 			}
 		}
-		if !strings.Contains(template.Workflow.Description, ".loopforge/verify") || !strings.Contains(template.Workflow.Description, "测试结论由 Agent 判定") {
+		if !strings.Contains(template.Workflow.Description, ".loopool/verify") || !strings.Contains(template.Workflow.Description, "测试结论由 Agent 判定") {
 			t.Errorf("%s: description must say how tests are judged: %q", id, template.Workflow.Description)
 		}
 		roles := map[string]domain.AgentDefinition{}
@@ -331,16 +331,16 @@ func TestPublicCodeSOPsReworkImplementAndGateTestsOnExitCode(t *testing.T) {
 			t.Fatalf("%s: test role needs exactly the verify gate, got %+v", id, test.Verification)
 		}
 		gate := test.Verification[0]
-		if gate.ID != "loopforge-verify" || gate.Mode != "command" || !gate.Required || gate.OnFailure != "reject" || gate.ExecutionScope != domain.ExecutionScopeRun || len(gate.Commands) != 1 || !strings.Contains(gate.Commands[0], ".loopforge/verify") {
+		if gate.ID != "loopforge-verify" || gate.Mode != "command" || !gate.Required || gate.OnFailure != "reject" || gate.ExecutionScope != domain.ExecutionScopeRun || len(gate.Commands) != 1 || !strings.Contains(gate.Commands[0], ".loopool/verify") || gate.Name != "验证命令（.loopool/verify）" {
 			t.Errorf("%s: verify gate = %+v", id, gate)
 		}
 		if gate.Commands[0] != publicVerifyGate(t) {
 			t.Errorf("%s: verify gate differs from the backend SOP's", id)
 		}
 		for role, want := range map[string]string{
-			"-implement": "仓库目标分支有 .loopforge/verify 时，完成前在仓库目录运行它并让退出码为 0",
+			"-implement": "仓库目标分支有 .loopool/verify 时，完成前在仓库目录运行它并让退出码为 0",
 			"-review":    "发现阻断问题必须明确写出 REJECT，并提交 rework，平台会打回开发实现。",
-			"-test":      "在 test-report.md 写明「未配置验证命令（.loopforge/verify），测试结论由 Agent 判定」",
+			"-test":      "在 test-report.md 写明「未配置验证命令（.loopool/verify），测试结论由 Agent 判定」",
 		} {
 			if !strings.Contains(roles[id+role].Prompt, want) {
 				t.Errorf("%s%s prompt lacks %q", id, role, want)
@@ -360,8 +360,10 @@ func publicVerifyGate(t *testing.T) string {
 	return ""
 }
 
-// The verify gate passes or fails on the exit code of .loopforge/verify as
-// committed on each repository's target branch.
+// The verify gate passes or fails on the exit code of .loopool/verify as
+// committed on each repository's target branch; a branch with only the
+// pre-rename .loopforge/verify runs that one, and .loopool/verify wins when
+// both exist.
 func TestPublicVerifyGateJudgesByExitCode(t *testing.T) {
 	gate := publicVerifyGate(t)
 	git := func(dir string, args ...string) {
@@ -397,15 +399,19 @@ func TestPublicVerifyGateJudgesByExitCode(t *testing.T) {
 			t.Fatalf("manifest %q: pass=%v want %v, output lacks %q:\n%s", manifest, ok, want, wantOut, out)
 		}
 	}
-	expect(true, "未配置验证命令（.loopforge/verify），测试结论由 Agent 判定")
+	expect(true, "未配置验证命令（.loopool/verify），测试结论由 Agent 判定")
 	write(filepath.Join(workspace, ".loopforge", "verify"), "echo 'FAILED new project'\nexit 1\n")
 	expect(false, "FAILED new project")
-	if err := os.RemoveAll(filepath.Join(workspace, ".loopforge")); err != nil {
-		t.Fatal(err)
+	write(filepath.Join(workspace, ".loopool", "verify"), "echo 'loopool wins'\n")
+	expect(true, "loopool wins")
+	for _, dir := range []string{".loopforge", ".loopool"} {
+		if err := os.RemoveAll(filepath.Join(workspace, dir)); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	root := t.TempDir()
-	newRepo := func(name, verify string) string {
+	newRepo := func(name, verify string, legacy ...string) string {
 		t.Helper()
 		remote := filepath.Join(root, name+".git")
 		git(root, "init", "-q", "--bare", remote)
@@ -413,7 +419,10 @@ func TestPublicVerifyGateJudgesByExitCode(t *testing.T) {
 		git(root, "clone", "-q", remote, seed)
 		write(filepath.Join(seed, "marker.txt"), name+"\n")
 		if verify != "" {
-			write(filepath.Join(seed, ".loopforge", "verify"), verify)
+			write(filepath.Join(seed, ".loopool", "verify"), verify)
+		}
+		for _, body := range legacy {
+			write(filepath.Join(seed, ".loopforge", "verify"), body)
 		}
 		git(seed, "add", ".")
 		git(seed, "commit", "-qm", "init")
@@ -423,16 +432,20 @@ func TestPublicVerifyGateJudgesByExitCode(t *testing.T) {
 		return name + "\twork\tmain"
 	}
 	plain := newRepo("plain", "")
-	expect(true, "plain：目标分支 main 上没有 .loopforge/verify", plain)
+	expect(true, "plain：目标分支 main 上没有 .loopool/verify", plain)
 	expect(true, "未配置验证命令", plain)
 	failing := newRepo("failing", "echo 'FAILED test_page_one_starts_at_zero'\nexit 1\n")
 	expect(false, "FAILED test_page_one_starts_at_zero\nexit=1", failing)
 	// The run's own edit to the file does not count: the target branch decides.
-	write(filepath.Join(workspace, "failing", ".loopforge", "verify"), "exit 0\n")
+	write(filepath.Join(workspace, "failing", ".loopool", "verify"), "exit 0\n")
 	expect(false, "exit=1", failing)
 	// Runs in the repository checkout, honours a shebang, and a verify that
 	// reads stdin does not swallow the remaining repositories.
 	passing := newRepo("passing", "#!/bin/sh\ncat >/dev/null\ntest -f marker.txt && grep -q passing marker.txt\n")
 	expect(true, "exit=0", passing, plain)
 	expect(false, "FAILED test_page_one_starts_at_zero", passing, failing)
+	legacy := newRepo("legacy", "", "echo 'FAILED legacy'\nexit 1\n")
+	expect(false, "$ origin/main:.loopforge/verify（目录 legacy）", legacy)
+	both := newRepo("both", "echo 'new file'\n", "exit 1\n")
+	expect(true, "$ origin/main:.loopool/verify（目录 both）", both)
 }

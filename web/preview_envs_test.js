@@ -40,6 +40,15 @@ function load(extra = {}) {
   html = ctx.previewEnvCardsHTML({items: [{...ready, lastRunId: 'ws-1', conversationId: 'conv-9'}]});
   assert.doesNotMatch(html, /部署更新/, 'requirement drawer has no run context');
 
+  // Public access: the ready URL is a link with a copy button; without it
+  // (or while deploying) the URL is plain text and opens through the ticket.
+  assert.doesNotMatch(html, /<a class="preview-env-url"/);
+  html = ctx.previewEnvCardsHTML({public: true, adminUser: 'preview', items: [ready]});
+  assert.match(html, /<a class="preview-env-url" href="http:\/\/pe-0123456789\.example\.test:8088\/" target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /data-preview-env-copy-url="http:\/\/pe-0123456789\.example\.test:8088\/"/);
+  assert.doesNotMatch(ctx.previewEnvCardsHTML({public: true, items: [{...ready, status: 'deploying'}]}), /<a class="preview-env-url"/);
+  assert.doesNotMatch(ctx.previewEnvCardsHTML({public: true, items: [{...ready, url: 'javascript:alert(1)'}]}), /<a class="preview-env-url"/);
+
   // Outsiders get no password: no open button, a member-only hint instead.
   html = ctx.previewEnvCardsHTML({adminUser: 'preview', items: [{...ready, adminPassword: undefined}]});
   assert.doesNotMatch(html, /data-preview-env-open/);

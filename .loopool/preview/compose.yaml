@@ -2,13 +2,13 @@
 # database, for UI and API acceptance before a PR is merged. See README.md.
 # The preview runner injects LF_PREVIEW_ID and PREVIEW_ADMIN_PASSWORD; nothing
 # here publishes a port or reaches the host Docker daemon.
-x-loopforge-preview:
+x-loopool-preview:
   service: platform
   port: 8080
 
 x-build: &build
   context: ../..
-  dockerfile: .loopforge/preview/Dockerfile
+  dockerfile: .loopool/preview/Dockerfile
 
 # In-network only (the preview networks are internal), so a fixed password is enough.
 x-dsn: &dsn postgres://loopforge:loopforge-preview@postgres:5432/loopforge?sslmode=disable

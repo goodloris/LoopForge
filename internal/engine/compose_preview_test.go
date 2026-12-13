@@ -96,6 +96,51 @@ func previewTestRepo(t *testing.T) (bare, withSHA, withoutSHA string) {
 	return bare, withSHA, withoutSHA
 }
 
+// The default compose file is .loopool/preview/compose.yaml; a commit that
+// only carries the pre-rename .loopforge one still deploys from it, and a
+// commit with both uses the .loopool one. LOOPs saved with the legacy
+// default resolve the same way.
+func TestComposeFileAtFallsBackToLegacyDefault(t *testing.T) {
+	e, _ := cvEEngine(t)
+	root := t.TempDir()
+	bare, work := filepath.Join(root, "origin.git"), filepath.Join(root, "work")
+	testGit(t, root, "init", "-q", "--bare", bare)
+	testGit(t, root, "init", "-q", work)
+	testGit(t, work, "config", "user.email", "test@example.com")
+	testGit(t, work, "config", "user.name", "Test")
+	commit := func(branch string, files ...string) {
+		for _, file := range files {
+			path := filepath.Join(work, filepath.FromSlash(file))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("services: {}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		testGit(t, work, "add", ".")
+		testGit(t, work, "commit", "-q", "--allow-empty", "-m", branch)
+		testGit(t, work, "push", "-q", bare, "HEAD:refs/heads/"+branch)
+	}
+	commit("none")
+	commit("legacy", domain.PreviewLegacyComposeFile)
+	commit("both", domain.PreviewDefaultComposeFile)
+	rc := domain.RepositoryContext{RepositoryID: "r", Name: "r", CloneURL: bare}
+	for _, tc := range []struct{ branch, configured, want string }{
+		{"none", "", ""},
+		{"legacy", "", domain.PreviewLegacyComposeFile},
+		{"legacy", domain.PreviewLegacyComposeFile, domain.PreviewLegacyComposeFile},
+		{"both", "", domain.PreviewDefaultComposeFile},
+		{"both", domain.PreviewLegacyComposeFile, domain.PreviewDefaultComposeFile},
+		{"both", "deploy/compose.yaml", ""},
+	} {
+		got, err := e.composeFileAt(context.Background(), 0, rc, tc.branch, domain.PreviewComposeFileCandidates(tc.configured))
+		if err != nil || got != tc.want {
+			t.Fatalf("%s with %q = %q %v, want %q", tc.branch, tc.configured, got, err, tc.want)
+		}
+	}
+}
+
 func previewTestRun(bare string, branches ...string) domain.Run {
 	run := domain.Run{
 		ID:               "run-preview",
@@ -515,5 +560,33 @@ func TestComposePreviewNodeRefusesSubSOP(t *testing.T) {
 	e.executeComposePreviewNode(context.Background(), run.ID, node, 1, 0)
 	if r, _ := e.repo.RunState(run.ID); r.Nodes[node.ID].Status != "failed" || !strings.Contains(r.Nodes[node.ID].Error, "子 LOOP") {
 		t.Fatalf("sub-SOP node = %+v", r.Nodes[node.ID])
+	}
+}
+
+// AGENTFLOW_COMPOSE_PREVIEW_PUBLIC turns public access off only when it says
+// so, and the switch counts only for the preview host that applies it.
+func TestComposePreviewPublicAccess(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "true": true, "1": true, "false": false, "0": false, " OFF ": false, "no": false} {
+		t.Setenv("AGENTFLOW_COMPOSE_PREVIEW_PUBLIC", value)
+		if got := LoadComposePreviewConfig().Public; got != want {
+			t.Errorf("AGENTFLOW_COMPOSE_PREVIEW_PUBLIC=%q: public = %v", value, got)
+		}
+	}
+	applied := &domain.RunnerPreviewHost{PublicAccess: true}
+	cfg := ComposePreviewConfig{RunnerID: "host", Public: true}
+	for _, tc := range []struct {
+		cfg    ComposePreviewConfig
+		runner domain.Runner
+		want   bool
+	}{
+		{cfg, domain.Runner{ID: "host", PreviewHost: applied}, true},
+		{cfg, domain.Runner{ID: "host", PreviewHost: &domain.RunnerPreviewHost{}}, false},
+		{cfg, domain.Runner{ID: "host"}, false},
+		{cfg, domain.Runner{ID: "other", PreviewHost: applied}, false},
+		{ComposePreviewConfig{RunnerID: "host"}, domain.Runner{ID: "host", PreviewHost: applied}, false},
+	} {
+		if got := tc.cfg.PublicOn(tc.runner); got != tc.want {
+			t.Errorf("PublicOn(%+v, %+v) = %v", tc.cfg, tc.runner, got)
+		}
 	}
 }

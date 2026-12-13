@@ -27,7 +27,7 @@ func (r *PreviewsRepo) ComposePreviewHost() (domain.ComposePreviewHost, bool) {
 	}
 	host := domain.ComposePreviewHost{
 		RunnerID: row.RunnerID, BaseURL: row.BaseURL, Secret: row.Secret, Version: row.Version,
-		UpdatedBy: row.UpdatedBy, UpdatedAt: timeOrZero(row.Updated),
+		Public: row.PublicAccess, UpdatedBy: row.UpdatedBy, UpdatedAt: timeOrZero(row.Updated),
 	}
 	if row.PreviousUntil != nil && time.Now().Before(*row.PreviousUntil) {
 		host.PreviousSecret = row.PreviousSecret
@@ -93,6 +93,22 @@ func (r *PreviewsRepo) ClearComposePreviewHost(runnerID string, by int64) error 
 		return ErrPreviewHostChanged
 	}
 	return nil
+}
+
+// SetComposePreviewPublic turns public access on or off for the preview host
+// runnerID. The version stays: the secret did not change, and the runner
+// learns the switch from its heartbeat response.
+func (r *PreviewsRepo) SetComposePreviewPublic(runnerID string, public bool, by int64) (domain.ComposePreviewHost, error) {
+	res := r.DB.Model(&composePreviewHostRow{}).Where("id = ? AND runner_id = ? AND runner_id <> ''", composePreviewHostID, strings.TrimSpace(runnerID)).
+		Updates(map[string]any{"public_access": public, "updated_by": by, "updated_at": time.Now().UTC()})
+	if res.Error != nil {
+		return domain.ComposePreviewHost{}, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.ComposePreviewHost{}, ErrPreviewHostChanged
+	}
+	host, _ := r.ComposePreviewHost()
+	return host, nil
 }
 
 // RotateComposePreviewSecret replaces the secret of the preview host

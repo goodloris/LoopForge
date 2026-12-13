@@ -15,7 +15,10 @@ const (
 	PreviewKindCompose = "compose"
 
 	// PreviewDefaultComposeFile is relative to the repository root.
-	PreviewDefaultComposeFile = ".loopforge/preview/compose.yaml"
+	PreviewDefaultComposeFile = ".loopool/preview/compose.yaml"
+	// PreviewLegacyComposeFile is the default before the .loopool rename;
+	// repositories that still carry it keep deploying.
+	PreviewLegacyComposeFile = ".loopforge/preview/compose.yaml"
 
 	PreviewEnvDeploying  = "deploying"
 	PreviewEnvReady      = "ready"
@@ -74,6 +77,18 @@ func (s RunnerPreviewSpec) ComposeFileOrDefault() string {
 		return file
 	}
 	return PreviewDefaultComposeFile
+}
+
+// PreviewComposeFileCandidates lists the paths to look for, in order. The
+// default and the legacy default (which LOOPs saved before the rename carry
+// explicitly) are the same choice: the .loopool file first, then the
+// .loopforge one. Any other path is used as given.
+func PreviewComposeFileCandidates(file string) []string {
+	file = strings.TrimSpace(file)
+	if file == "" || file == PreviewDefaultComposeFile || file == PreviewLegacyComposeFile {
+		return []string{PreviewDefaultComposeFile, PreviewLegacyComposeFile}
+	}
+	return []string{file}
 }
 
 // RunnerPreviewResult is the JSON Result of a preview task. The URL is not

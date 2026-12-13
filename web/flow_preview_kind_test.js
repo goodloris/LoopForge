@@ -37,7 +37,7 @@ context.state.workflow = wf;
 context.state.selectedNode = 'af-preview-build';
 api.setWorkflowPreviewKind(wf, 'compose');
 assert.equal(wf.preview.kind, 'compose');
-assert.equal(wf.preview.composeFile, '.loopforge/preview/compose.yaml');
+assert.equal(wf.preview.composeFile, '.loopool/preview/compose.yaml');
 const deploy = wf.nodes.find(n => n.id === 'af-preview-deploy');
 assert.ok(deploy && deploy.type === 'script' && deploy.script, 'deploy node is a valid script node');
 assert.deepEqual(JSON.parse(JSON.stringify(deploy.position)), {x: 400, y: 50});

@@ -492,3 +492,147 @@ func TestRunnerBindCodeCarriesPublicURL(t *testing.T) {
 		}
 	}
 }
+
+// Public access is on by default. Heartbeats carry the switch to the preview
+// host only; direct links are offered (list public, ticket returns the plain
+// URL) once the host reports it lets requests through. Turning it off goes
+// back to tickets at once, and only platform administrators flip it.
+func TestPreviewHostPublicAccess(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	users := map[string]domain.User{}
+	for _, name := range []string{"pa-admin", "pa-owner"} {
+		if err := st.PutUser(domain.User{LoginName: name}); err != nil {
+			t.Fatal(err)
+		}
+		users[name], _ = st.UserByLoginName(name)
+	}
+	if _, err := st.GrantPlatformAdmin("pa-admin"); err != nil {
+		t.Fatal(err)
+	}
+	tokens := map[string]string{}
+	for _, id := range []string{"pa-host", "pa-other"} {
+		plain := "afr_" + id
+		sum := sha256.Sum256([]byte(plain))
+		if err := st.PutRunner(domain.Runner{ID: id, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview, SessionTokenHash: hex.EncodeToString(sum[:])}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetRunnerPreviewHost(id, &domain.RunnerPreviewHost{HostIP: "192.0.2.10", EdgePort: 8088, SecretSource: domain.PreviewSecretPlatform}); err != nil {
+			t.Fatal(err)
+		}
+		tokens[id] = plain
+	}
+	if err := st.PutProject(domain.Project{ID: "pa-proj", Name: "P", OwnerID: users["pa-owner"].ID}); err != nil {
+		t.Fatal(err)
+	}
+	env := domain.PreviewEnvironment{ID: domain.PreviewEnvID("pa-issue", "repo"), ProjectID: "pa-proj", IssueID: "pa-issue", RepositoryID: "repo", RunnerID: "pa-host", Status: domain.PreviewEnvReady}
+	if err := repo.SeedPreviewEnvironment(st, env, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutIssue(domain.Issue{ID: "pa-issue", ProjectID: "pa-proj", Title: "I", Status: "todo"}); err != nil {
+		t.Fatal(err)
+	}
+	d := &deps{repo: st, engine: engine.New(st, nil)}
+	runners := &runnersHandlers{deps: d}
+	h := &previewHostHandlers{deps: d, runners: runners}
+	envs := &previewEnvHandlers{deps: d}
+	call := func(user string, handler gin.HandlerFunc, method, id, body string) *httptest.ResponseRecorder {
+		c, rec := workbenchContext(users[user], method, "/", bytes.NewBufferString(body))
+		c.Params = gin.Params{{Key: "id", Value: id}}
+		handler(c)
+		return rec
+	}
+	heartbeat := func(runnerID string, report string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"status":"idle","previewHost":`+report+`}`))
+		c.Request.Header.Set("Authorization", "Bearer "+tokens[runnerID])
+		runners.runnerHeartbeat(c)
+		var out map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("heartbeat = %d %s", rec.Code, rec.Body.String())
+		}
+		return out
+	}
+	ticket := func() (string, bool) {
+		t.Helper()
+		rec := call("pa-owner", envs.ticket, http.MethodPost, env.ID, "")
+		var body struct {
+			URL    string `json:"url"`
+			Public bool   `json:"public"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("ticket = %d %s", rec.Code, rec.Body.String())
+		}
+		return body.URL, body.Public
+	}
+	listPublic := func() bool {
+		t.Helper()
+		c, rec := workbenchContext(users["pa-owner"], http.MethodGet, "/", bytes.NewBufferString(""))
+		c.Params = gin.Params{{Key: "id", Value: "pa-issue"}}
+		envs.issueEnvs(c)
+		var body previewEnvList
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
+		}
+		return body.Public
+	}
+	hostView := func(rec *httptest.ResponseRecorder) previewHostView {
+		t.Helper()
+		var out previewHostView
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("view = %d %s", rec.Code, rec.Body.String())
+		}
+		return out
+	}
+
+	if got := hostView(call("pa-admin", h.set, http.MethodPut, "pa-host", "")); !got.Public || got.PublicActive {
+		t.Fatalf("new preview host: public=%v active=%v, want on and not yet applied", got.Public, got.PublicActive)
+	}
+	if out := heartbeat("pa-other", `{"hostIp":"192.0.2.10"}`); out["previewPublic"] != false {
+		t.Fatalf("other runner told public: %v", out)
+	}
+	synced := `{"hostIp":"192.0.2.10","edgePort":8088,"secretSource":"platform","configVersion":1}`
+	if out := heartbeat("pa-host", synced); out["previewPublic"] != true {
+		t.Fatalf("preview host not told public: %v", out)
+	}
+	// The host has not applied it yet: tickets as before.
+	if u, public := ticket(); public || !strings.Contains(u, previewenv.TicketParam+"=") || listPublic() {
+		t.Fatalf("before the host applies public: %s %v", u, public)
+	}
+	heartbeat("pa-host", `{"hostIp":"192.0.2.10","edgePort":8088,"secretSource":"platform","configVersion":1,"publicAccess":true}`)
+	if u, public := ticket(); !public || u != "http://"+env.ID+".192-0-2-10.sslip.io:8088/" || !listPublic() {
+		t.Fatalf("public ticket = %s %v", u, public)
+	}
+	if got := hostView(call("pa-owner", h.get, http.MethodGet, "", "")); !got.PublicActive {
+		t.Fatal("view does not say public access is active")
+	}
+
+	if rec := call("pa-owner", h.setPublic, http.MethodPut, "pa-host", `{"public":false}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("owner switch = %d", rec.Code)
+	}
+	if rec := call("pa-admin", h.setPublic, http.MethodPut, "pa-host", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing public = %d", rec.Code)
+	}
+	if rec := call("pa-admin", h.setPublic, http.MethodPut, "pa-other", `{"public":false}`); rec.Code != http.StatusConflict {
+		t.Fatalf("switch on another runner = %d", rec.Code)
+	}
+	before, _ := st.ComposePreviewHost()
+	off := hostView(call("pa-admin", h.setPublic, http.MethodPut, "pa-host", `{"public":false}`))
+	after, _ := st.ComposePreviewHost()
+	if off.Public || off.PublicActive || after.Public || after.Version != before.Version || after.Secret != before.Secret {
+		t.Fatalf("switch off: view %+v, stored %+v", off, after)
+	}
+	// Still reported on by the host, but the platform signs tickets again.
+	if u, public := ticket(); public || !strings.Contains(u, previewenv.TicketParam+"=") || listPublic() {
+		t.Fatalf("after switching off: %s %v", u, public)
+	}
+	if out := heartbeat("pa-host", synced); out["previewPublic"] != false {
+		t.Fatalf("host not told public is off: %v", out)
+	}
+}

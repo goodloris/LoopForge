@@ -1052,7 +1052,10 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	response := map[string]any{"ok": true, "serverTime": now, "expiresAt": expires}
 	if h.engine != nil {
 		// A change tells the preview host to fetch /runners/self/preview-config.
-		response["previewConfigVersion"] = previewConfigVersion(h.engine.ComposePreview(), runner.ID)
+		cfg := h.engine.ComposePreview()
+		response["previewConfigVersion"] = previewConfigVersion(cfg, runner.ID)
+		// The public access switch; only the preview host applies it.
+		response["previewPublic"] = previewConfigVersion(cfg, runner.ID) != 0 && cfg.Public
 	}
 	c.JSON(http.StatusOK, response)
 }

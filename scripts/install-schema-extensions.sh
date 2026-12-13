@@ -3,12 +3,14 @@
 # AutoMigrate cannot create, after the platform is healthy (gorm has built the
 # tables). PostgreSQL: migrations/postgres/001_baseline_extensions.sql, then
 # migrations/postgres/seed/*.sql (ON CONFLICT DO NOTHING), the MR roles' Git
-# credential instructions from 038_generic_sop_host_credentials and the
-# built-in LOOP terminology from 057_loop_terminology. MySQL: the generated
+# credential instructions from 038_generic_sop_host_credentials, the
+# built-in LOOP terminology from 057_loop_terminology and the .loopool/verify
+# gate from 068_loopool_verify_gate. MySQL: the generated
 # columns from migration 001, the INSERT IGNORE starter catalog, the
 # 「发起 MR」 node of the built-in code delivery LOOPs from migration 033, the
-# MR roles' Git credential instructions from migration 038 and the built-in
-# LOOP terminology from migration 057. The Dockerfile updates of 031 and 036
+# MR roles' Git credential instructions from migration 038, the built-in
+# LOOP terminology from migration 057 and the .loopool/verify gate from
+# migration 068. The Dockerfile updates of 031 and 036
 # are no longer replayed: migration 050 moved Dockerfiles into the sandboxes
 # and dropped their table (./start.sh pull applies it before startup). All
 # steps are safe to repeat, so the installer and `./start.sh pull` run it
@@ -20,10 +22,10 @@ source scripts/database.sh
 
 if [[ "$LOOPFORGE_DATABASE" == postgres ]]; then
   baseline=migrations/postgres/001_baseline_extensions.sql
-  seed=(migrations/postgres/seed/*.sql migrations/postgres/038_generic_sop_host_credentials.sql migrations/postgres/057_loop_terminology.sql)
+  seed=(migrations/postgres/seed/*.sql migrations/postgres/038_generic_sop_host_credentials.sql migrations/postgres/057_loop_terminology.sql migrations/postgres/068_loopool_verify_gate.sql)
 else
   baseline=migrations/001_run_obs_generated_columns.sql
-  seed=(migrations/seed/*.sql migrations/033_generic_sop_mr_node.sql migrations/038_generic_sop_host_credentials.sql migrations/057_loop_terminology.sql)
+  seed=(migrations/seed/*.sql migrations/033_generic_sop_mr_node.sql migrations/038_generic_sop_host_credentials.sql migrations/057_loop_terminology.sql migrations/068_loopool_verify_gate.sql)
 fi
 if ! bash scripts/install-observability-schema.sh; then
   printf '\n✗ Could not add the generated columns run details need.\n' >&2

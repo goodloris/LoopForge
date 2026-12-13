@@ -10,11 +10,14 @@ import (
 )
 
 // verifyGateID is the command gate the built-in code LOOPs give 测试验证: it runs
-// .loopforge/verify from each repository's target branch, and without that
-// file the test verdict stays the Agent's (migrations/038_generic_sop_gates.sql).
+// .loopool/verify (else the pre-rename .loopforge/verify) from each
+// repository's target branch, and without either file the test verdict stays
+// the Agent's (migrations/038_generic_sop_gates.sql, 068_loopool_verify_gate.sql).
+// The id keeps its original name: saved roles reference it.
 const verifyGateID = "loopforge-verify"
 
-const verifyCommandPath = ".loopforge/verify"
+// verifyCommandPaths are the files the gate looks for, in order.
+var verifyCommandPaths = []string{".loopool/verify", ".loopforge/verify"}
 
 type verifyGateRepository struct {
 	ID     string `json:"id"`
@@ -28,7 +31,7 @@ type verifyGateRepository struct {
 // workflowVerifyGate answers GET /api/workflows/:id/verify-gate: whether the
 // SOP uses the loopforge-verify gate and, for the requirement's repositories
 // (issueId) or the project's (projectId, else the SOP's project), whether the
-// target branch carries .loopforge/verify. Read-only.
+// target branch carries .loopool/verify (or .loopforge/verify). Read-only.
 func (h *catalogHandlers) workflowVerifyGate(c *gin.Context, wf domain.WorkflowDefinition) {
 	if !h.workflowUsesVerifyGate(wf) {
 		c.JSON(http.StatusOK, gin.H{"gate": false, "repositories": []verifyGateRepository{}})
@@ -94,13 +97,16 @@ func (h *catalogHandlers) verifyCommandStatus(repository domain.Repository) veri
 	if repository.Provider != "github" || h.sync == nil {
 		return v
 	}
-	found, err := h.sync.GitHubFileOnBranch(repository.GongfengProjectID, branch, verifyCommandPath)
-	switch {
-	case err != nil:
-	case found:
-		v.Status = "configured"
-	default:
-		v.Status = "missing"
+	for _, path := range verifyCommandPaths {
+		found, err := h.sync.GitHubFileOnBranch(repository.GongfengProjectID, branch, path)
+		switch {
+		case err != nil:
+			return v
+		case found:
+			v.Status = "configured"
+			return v
+		}
 	}
+	v.Status = "missing"
 	return v
 }

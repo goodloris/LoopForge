@@ -2,6 +2,14 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased — `.loopool/` repository files, public preview links and previews from any branch
+
+**Upgrading**: `./start.sh pull` applies `068_loopool_verify_gate.sql` through `scripts/install-schema-extensions.sh` (repeatable, both databases). `069_compose_preview_public_access.sql` is additive DDL that startup AutoMigrate also creates. Execution machines on auto-update pick up the new runner; until the preview host runs it, previews keep opening through tickets.
+
+- Repository files move from `.loopforge/` to `.loopool/`: `.loopool/preview/compose.yaml` (entry key `x-loopool-preview`), `.loopool/verify` and `.loopool/e2e`. The old names keep working. A repository with only `.loopforge/preview/compose.yaml` or `x-loopforge-preview` still deploys, LOOPs that saved the old default path find either file, and the built-in test gate runs `.loopool/verify`, else `.loopforge/verify`. Migration 068 rewrites the built-in templates and the unedited project roles copied from them; the gate id stays `loopforge-verify`. Route scripts get `LOOPOOL_ROUTE_FILE`, with `LOOPFORGE_ROUTE_FILE` still set to the same path.
+- Compose previews get a **public access** switch (公开访问) on the preview host card, on by default. When it is on, preview URLs open directly from the card, the chat panel or a shared link, without the one-time ticket. Anyone who can reach the preview host's edge port and has the URL can open it, and the preview application's own login is the only remaining check. Turn it off on the card, with `PUT /api/runners/{id}/preview-host/public`, or with `AGENTFLOW_COMPOSE_PREVIEW_PUBLIC=false` when the host is configured through environment variables. The host applies the change on its next heartbeat, and the platform offers direct links only after the host reports it.
+- Conversation previews deploy the branch each clone has checked out, whichever branch it is (the default branch included), once it is pushed. A clone on the default branch is no longer skipped. An unpushed checkout is skipped with its reason and is never replaced by an older remote commit. A detached HEAD first matches the remote branch at that commit.
+
 ## 0.12.0 — Upstream v0.4.5 sync: English UI, multi-repository previews and runner renaming
 
 Released: 2026-12-08

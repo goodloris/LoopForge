@@ -526,9 +526,13 @@ type composePreviewHostRow struct {
 	PreviousSecret string     `gorm:"column:previous_secret;size:128;not null;default:''"`
 	PreviousUntil  *time.Time `gorm:"column:previous_until"`
 	Version        int64      `gorm:"column:version;not null;default:0"`
-	UpdatedBy      int64      `gorm:"column:updated_by;not null;default:0"`
-	Created        *time.Time `gorm:"column:created_at"`
-	Updated        *time.Time `gorm:"column:updated_at"`
+	// PublicAccess is the public access switch: preview URLs open without
+	// a ticket. Only updates write it (SetComposePreviewPublic); a new row
+	// takes the column default, on.
+	PublicAccess bool       `gorm:"column:public_access;not null;default:true"`
+	UpdatedBy    int64      `gorm:"column:updated_by;not null;default:0"`
+	Created      *time.Time `gorm:"column:created_at"`
+	Updated      *time.Time `gorm:"column:updated_at"`
 }
 
 func (composePreviewHostRow) TableName() string { return "compose_preview_hosts" }
