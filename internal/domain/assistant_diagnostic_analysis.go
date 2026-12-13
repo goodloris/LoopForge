@@ -6,6 +6,46 @@ import (
 	"strings"
 )
 
+// Platform timeline kinds the analysis reads. The session MCP gateway records
+// DiagnosticToolsListed for every tools/list it answers, and additionally
+// DiagnosticPlatformToolsMissing when that answer had no agentflow__* tool.
+const (
+	DiagnosticToolsListed          = "mcp.tools_listed"
+	DiagnosticPlatformToolsMissing = "mcp.platform_tools_missing"
+)
+
+// scheduledPlatformToolsWarning explains why a completed scheduled turn may
+// not have done its job: it ran without any platform tool. Empty when the
+// gateway listed platform tools at least once, or the evidence was dropped.
+func scheduledPlatformToolsWarning(d *AssistantDiagnostics, lang locale.Language) string {
+	if d.Source != AssistantSourceScheduled {
+		return ""
+	}
+	listed, missing := 0, 0
+	for _, e := range d.Timeline {
+		if e.Source != "platform" {
+			continue
+		}
+		switch e.Kind {
+		case DiagnosticToolsListed:
+			listed++
+		case DiagnosticPlatformToolsMissing:
+			missing++
+		}
+	}
+	if listed > missing {
+		return ""
+	}
+	if d.Dropped["timeline"] > 0 {
+		// The gateway events may be among the dropped ones.
+		return ""
+	}
+	if listed == 0 {
+		return lang.Text("定时任务本轮已结束，但平台网关的 tools/list 一次都没有成功返回，模型没有拿到任何 agentflow__* 平台工具；回复里的「无需动作」等结论可能不可信", "The scheduled turn finished, but the platform gateway never answered tools/list, so the model had no agentflow__* platform tools. Conclusions such as \"no action needed\" may be unreliable.")
+	}
+	return lang.Text("定时任务本轮已结束，但平台网关返回的工具列表里没有 agentflow__* 平台工具，模型可用的平台工具数为 0；回复里的「无需动作」等结论可能不可信", "The scheduled turn finished, but the gateway's tool list had no agentflow__* platform tools, so the model had none. Conclusions such as \"no action needed\" may be unreliable.")
+}
+
 // AnalyzeAssistantDiagnostics is deterministic and works on an exported file
 // without database access. It separates terminal facts from unknown causes.
 func AnalyzeAssistantDiagnostics(d *AssistantDiagnostics, languages ...locale.Language) {
@@ -99,6 +139,11 @@ func AnalyzeAssistantDiagnostics(d *AssistantDiagnostics, languages ...locale.La
 		switch d.Status {
 		case "completed":
 			a.Outcome, a.Summary = "completed", lang.Text("本轮已完成；CLI 警告和已恢复的工具错误仍保留供排查", "The turn completed. CLI warnings and recovered tool errors are available for investigation.")
+			if warning := scheduledPlatformToolsWarning(d, lang); warning != "" {
+				a.Outcome, a.Summary = "completed_with_warning", warning
+				a.Evidence = append(a.Evidence, warning)
+				a.NextSteps = appendUniqueDiagnostic(a.NextSteps, lang.Text("查看 timeline 中的 mcp.gateway_initialized、mcp.tools_listed、mcp.upstream_catalog_* 事件，确认 CLI 是否连上平台会话 MCP 网关、上游 MCP 是否拖慢了工具列表。", "Check mcp.gateway_initialized, mcp.tools_listed and mcp.upstream_catalog_* in the timeline to see whether the CLI reached the session MCP gateway and whether an upstream MCP delayed the tool list."))
+			}
 		case "running":
 			a.Outcome, a.Summary = "pending", lang.Text("本轮尚未结束，当前文件是执行现场快照", "The turn is still in progress. This report is a snapshot.")
 			if pending == 0 {

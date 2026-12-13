@@ -50,6 +50,16 @@ func newAssistantDiagnosticsCollector(g domain.AssistantGeneration) *assistantDi
 	return d
 }
 
+// setSource records the conversation source the analysis depends on.
+func (d *assistantDiagnosticsCollector) setSource(source string) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.report.Source = source
+	d.mu.Unlock()
+}
+
 func assistantDiagnosticsFrom(ctx context.Context) *assistantDiagnosticsCollector {
 	d, _ := ctx.Value(assistantDiagnosticsKey{}).(*assistantDiagnosticsCollector)
 	return d
@@ -509,7 +519,9 @@ func englishDiagnosticTimeline(timeline []domain.AssistantDiagnosticEvent) []dom
 		switch event.Kind {
 		case "mcp.gateway_initialized":
 			event.Message = "CLI connected to the Loopool session MCP gateway."
-		case "mcp.tools_listed":
+		case domain.DiagnosticPlatformToolsMissing:
+			event.Message = "The gateway's tool list had no agentflow__* platform tools."
+		case domain.DiagnosticToolsListed:
 			var count, elapsedMS int
 			if n, err := fmt.Sscanf(event.Message, "平台网关返回 %d 个工具（耗时 %dms）", &count, &elapsedMS); n == 2 && err == nil {
 				event.Message = fmt.Sprintf("The gateway returned %d tools in %d ms.", count, elapsedMS)
