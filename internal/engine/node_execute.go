@@ -17,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -1786,6 +1787,13 @@ func (e *Engine) dropLostCLISession(lang locale.Language, runID, nodeID, output 
 	return dropped
 }
 
+// quotedSessionNotFound matches a CLI naming the missing session id, as
+// Kiro CLI 3.4 does after "error: ACP load_session failed":
+// Session 'sess_4028f20b-…' not found. The quotes keep ordinary prose such as
+// "session cookie not found" from matching. There is no leading word boundary:
+// in a JSON-escaped stream line the message follows a literal "\n".
+var quotedSessionNotFound = regexp.MustCompile(`session\s+['"][^'"\s]{1,200}['"]\s+not\s+found\b`)
+
 func lostCLISession(output string, err error) bool {
 	msg := strings.ToLower(output)
 	if err != nil {
@@ -1794,7 +1802,9 @@ func lostCLISession(output string, err error) bool {
 	return strings.Contains(msg, "no conversation found") ||
 		strings.Contains(msg, "session not found") ||
 		strings.Contains(msg, "no such session") ||
-		strings.Contains(msg, "conversation does not exist")
+		strings.Contains(msg, "conversation does not exist") ||
+		strings.Contains(msg, "acp load_session failed") ||
+		quotedSessionNotFound.MatchString(msg)
 }
 
 func (e *Engine) markNodeKnowledgeReads(runID, nodeID string, generation, attempt int, output string, artifacts []domain.Artifact) {
