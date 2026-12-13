@@ -37,6 +37,8 @@ type Engine struct {
 	execLocks      keyedLocks
 	nodeExecMu     sync.Mutex
 	nodeExecs      map[string]map[string]nodeExecution
+	interruptMu    sync.Mutex
+	nodeInterrupts map[nodeInterruptKey]int
 	subMu          sync.Mutex
 	subs           map[string]map[chan domain.Run]struct{}
 	runnerTaskMu   sync.Mutex

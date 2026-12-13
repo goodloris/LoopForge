@@ -133,7 +133,10 @@ func (h *agentToolGateway) handleRPC(ctx context.Context, session *AgentToolSess
 	case "tools/list":
 		started := time.Now()
 		tools := h.toolList(ctx, session)
-		session.diagnostics().platform("mcp.tools_listed", fmt.Sprintf("平台网关返回 %d 个工具（耗时 %dms）", len(tools), time.Since(started).Milliseconds()), session.User)
+		session.diagnostics().platform(domain.DiagnosticToolsListed, fmt.Sprintf("平台网关返回 %d 个工具（耗时 %dms）", len(tools), time.Since(started).Milliseconds()), session.User)
+		if agentToolSessionExpectsPlatformTools(session) && countPlatformTools(tools) == 0 {
+			session.diagnostics().platform(domain.DiagnosticPlatformToolsMissing, "平台网关返回的工具中没有 agentflow__* 平台工具", session.User)
+		}
 		return &agentToolRPCResponse{JSONRPC: "2.0", ID: request.ID, Result: map[string]any{"tools": tools}}
 	case "agentflow/nativeApproval":
 		result := h.approveNativeTool(ctx, session, request.Params)
@@ -151,6 +154,25 @@ func (h *agentToolGateway) handleRPC(ctx context.Context, session *AgentToolSess
 	default:
 		return &agentToolRPCResponse{JSONRPC: "2.0", ID: request.ID, Error: &agentToolRPCError{Code: -32601, Message: "method not found", Data: request.Method}}
 	}
+}
+
+// agentToolSessionExpectsPlatformTools reports a platform-mode conversation
+// turn, whose catalog normally carries agentflow__* tools.
+func agentToolSessionExpectsPlatformTools(session *AgentToolSession) bool {
+	if session == nil || session.RuntimeMode == domain.AssistantModeWorkspace {
+		return false
+	}
+	return session.Mode == AgentToolAssistant || session.Mode == AgentToolScheduled
+}
+
+func countPlatformTools(tools []map[string]any) int {
+	n := 0
+	for _, tool := range tools {
+		if name, _ := tool["name"].(string); strings.HasPrefix(name, "agentflow__") {
+			n++
+		}
+	}
+	return n
 }
 
 func agentToolProtocolVersion(params json.RawMessage) string {

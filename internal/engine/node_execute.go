@@ -17,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,34 @@ func scriptRouteFile(run domain.Run, nodeID string, attempt int) string {
 }
 
 var nodeDrainGraceTimeout = 15 * time.Second
+
+// prepareConversationWorkspace readies the conversation workspace a LOOP
+// borrows. Tests replace it to simulate preparation failures.
+var prepareConversationWorkspace = func(e *Engine, ctx context.Context, r domain.Run) error {
+	return e.prepareBorrowedConversationWorkspace(ctx, r)
+}
+
+// onceUntilSuccess runs fn until it succeeds once, then returns nil without
+// calling it again. Concurrent callers wait for the call in flight. Unlike
+// sync.OnceValue a failure is not cached, so the next attempt prepares again.
+func onceUntilSuccess(fn func() error) func() error {
+	var (
+		mu   sync.Mutex
+		done bool
+	)
+	return func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		if done {
+			return nil
+		}
+		if err := fn(); err != nil {
+			return err
+		}
+		done = true
+		return nil
+	}
+}
 
 func waitGroupWithGrace(wg *sync.WaitGroup, grace time.Duration) bool {
 	done := make(chan struct{})
@@ -118,14 +147,15 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 	}
 	var prepareWorkspace func() error
 	if borrowsConversationWorkspace(r) {
-		prepareWorkspace = sync.OnceValue(func() error {
-			return e.prepareBorrowedConversationWorkspace(ctx, r)
+		prepareWorkspace = onceUntilSuccess(func() error {
+			return prepareConversationWorkspace(e, ctx, r)
 		})
 	}
 	defer func() {
 		cancel()
 		waitGroupWithGrace(&nodesWG, nodeDrainGraceTimeout)
 		<-heartbeatDone
+		e.forgetNodeInterrupts(runID)
 		_ = e.repo.ReleaseRunLease(runID, e.instanceID, generation)
 		e.mu.Lock()
 		delete(e.running, runID)
@@ -559,7 +589,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		if runtime.IsSandboxInterrupt(err) {
-			e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)
+			e.requeueInterruptedNode(ctx, runID, node.ID, executionAttempt, executionGeneration, err)
 			return
 		}
 		e.nodeFailedAt(runID, node, executionAttempt, executionGeneration, err, allowReject)
@@ -582,7 +612,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	if len(prepareWorkspace) > 0 && prepareWorkspace[0] != nil && node.Type != "approval" {
 		if err := prepareWorkspace[0](); err != nil {
-			failNode(fmt.Errorf(lang.Text("准备对话工作区：%w", "Prepare the conversation workspace: %w"), err), false)
+			if ctx.Err() != nil {
+				// The run is stopping; it parks or settles this node itself.
+				return
+			}
+			// Preparation runs before any sandbox exists, so an error text that
+			// looks like a teardown is an ordinary failure here: it consumes an
+			// attempt instead of requeueing the same attempt forever.
+			e.nodeFailedAt(runID, node, executionAttempt, executionGeneration, fmt.Errorf(lang.Text("准备对话工作区：%w", "Prepare the conversation workspace: %w"), err), false)
 			return
 		}
 	}
@@ -1472,7 +1509,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		frozen := e.freezeAvailableArtifacts(runID, effectiveNode, executionAttempt, executionGeneration, sb.Workspace(), outputs, output)
 		if ctx.Err() != nil || runtime.IsSandboxInterrupt(err) {
 			if ctx.Err() == nil {
-				e.requeueInterruptedNode(runID, node.ID, executionAttempt, executionGeneration)
+				e.requeueInterruptedNode(ctx, runID, node.ID, executionAttempt, executionGeneration, err)
 			}
 			return
 		}
@@ -1750,6 +1787,13 @@ func (e *Engine) dropLostCLISession(lang locale.Language, runID, nodeID, output 
 	return dropped
 }
 
+// quotedSessionNotFound matches a CLI naming the missing session id, as
+// Kiro CLI 3.4 does after "error: ACP load_session failed":
+// Session 'sess_4028f20b-…' not found. The quotes keep ordinary prose such as
+// "session cookie not found" from matching. There is no leading word boundary:
+// in a JSON-escaped stream line the message follows a literal "\n".
+var quotedSessionNotFound = regexp.MustCompile(`session\s+['"][^'"\s]{1,200}['"]\s+not\s+found\b`)
+
 func lostCLISession(output string, err error) bool {
 	msg := strings.ToLower(output)
 	if err != nil {
@@ -1758,7 +1802,9 @@ func lostCLISession(output string, err error) bool {
 	return strings.Contains(msg, "no conversation found") ||
 		strings.Contains(msg, "session not found") ||
 		strings.Contains(msg, "no such session") ||
-		strings.Contains(msg, "conversation does not exist")
+		strings.Contains(msg, "conversation does not exist") ||
+		strings.Contains(msg, "acp load_session failed") ||
+		quotedSessionNotFound.MatchString(msg)
 }
 
 func (e *Engine) markNodeKnowledgeReads(runID, nodeID string, generation, attempt int, output string, artifacts []domain.Artifact) {

@@ -330,7 +330,7 @@ func TestNodeOutcomeDecisionAndTransitionBranches(t *testing.T) {
 	if err := st.PutRun(interrupted); err != nil {
 		t.Fatal(err)
 	}
-	e.requeueInterruptedNode(interrupted.ID, "node", 2, 0)
+	e.requeueInterruptedNode(context.Background(), interrupted.ID, "node", 2, 0, errors.New("signal: killed"))
 	interruptedGot, _ := st.RunState(interrupted.ID)
 	if interruptedGot.Nodes["node"].Status != "pending" {
 		t.Fatalf("interrupted node=%+v", interruptedGot.Nodes["node"])

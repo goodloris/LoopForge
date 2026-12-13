@@ -15,9 +15,12 @@ type AssistantFailure struct {
 // AssistantDiagnostics is a bounded, sanitized record of one turn. It does
 // not contain prompts, command arguments, environment or raw provider streams.
 type AssistantDiagnostics struct {
-	Version          int                             `json:"version"`
-	GenerationID     string                          `json:"generationId"`
-	SessionID        string                          `json:"sessionId"`
+	Version      int    `json:"version"`
+	GenerationID string `json:"generationId"`
+	SessionID    string `json:"sessionId"`
+	// Source is the conversation source when it changes what a completed
+	// turn needs, e.g. AssistantSourceScheduled. Empty for ordinary chats.
+	Source           string                          `json:"source,omitempty"`
 	Status           string                          `json:"status"`
 	StartedAt        time.Time                       `json:"startedAt"`
 	UpdatedAt        time.Time                       `json:"updatedAt"`

@@ -31,6 +31,34 @@ func composeHumanFeedback(reason, context string) string {
 	}
 }
 
+// retryFailureHeading starts the failure section a retry appends to a node's
+// feedback. Everything before it is the human or upstream instruction the
+// node is working on, which a retry must not lose.
+const retryFailureHeading = "上次执行失败："
+
+// feedbackInstruction returns feedback without an appended failure section.
+func feedbackInstruction(feedback string) string {
+	if i := strings.Index(feedback, retryFailureHeading); i >= 0 {
+		feedback = feedback[:i]
+	}
+	return strings.TrimSpace(feedback)
+}
+
+// feedbackWithFailure keeps the instruction in feedback and replaces any
+// earlier failure section with failure.
+func feedbackWithFailure(feedback, failure string) string {
+	instruction := feedbackInstruction(feedback)
+	failure = strings.TrimSpace(failure)
+	switch {
+	case failure == "":
+		return instruction
+	case instruction == "":
+		return retryFailureHeading + "\n" + failure
+	default:
+		return instruction + "\n\n" + retryFailureHeading + "\n" + failure
+	}
+}
+
 func recordHumanContext(r *domain.Run, nodeID, reason, context string) string {
 	note := composeHumanFeedback(reason, context)
 	ctx := strings.TrimSpace(context)

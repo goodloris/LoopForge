@@ -355,6 +355,9 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	defer cancel()
 	rec := newAssistantGenerationRecorder(g, cancel)
 	defer rec.close()
+	if assistantSessionOriginFrom(parent).Source == domain.AssistantSourceScheduled {
+		rec.diagnostics.setSource(domain.AssistantSourceScheduled)
+	}
 	ctx = context.WithValue(ctx, assistantDiagnosticsKey{}, rec.diagnostics)
 	diagUser, _ := h.repo.User(g.UserID)
 	if actor != nil && actor.ID != 0 && actor.ID != g.UserID {
