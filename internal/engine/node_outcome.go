@@ -74,8 +74,9 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		reworkBudget := node.RejectTo != "" && r.Nodes[node.RejectTo] != nil && r.Nodes[node.RejectTo].ReworkCount >= max(1, node.MaxReworks)
 		if shouldRetryFailedAttempt(node, nr.Attempt, err) && !gateReworkReject(allowReject, nr) {
 			// The retry gets a clean workspace, so carry the concrete failure into
-			// {{feedback}} instead of making the next attempt rediscover it.
-			nr.Feedback = failureFeedback(err)
+			// {{feedback}} instead of making the next attempt rediscover it. The
+			// human or upstream instruction the node was fixing stays in front.
+			nr.Feedback = feedbackWithFailure(nr.Feedback, failureFeedback(err))
 			nr.Status = "pending"
 			nr.ChildRunID = ""
 			e.event(r, node.ID, "node.retry", "执行失败，准备重试："+err.Error())

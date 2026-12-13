@@ -630,6 +630,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			n.MaxAttempts = r.Nodes[nodeID].Attempt + 1
 		}
 	}
+	newInstruction := strings.TrimSpace(reason) != "" || strings.TrimSpace(humanContext) != ""
 	if strings.TrimSpace(reason) == "" {
 		if waitingRetry {
 			reason = "对话轮次用尽后人工确认重试"
@@ -668,6 +669,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			if nr.ChildRunID != keepChildRunID {
 				stale = append(stale, nr.ChildRunID)
 			}
+			previousError := nr.Error
 			nr.Status = "pending"
 			nr.RouteDecision, nr.SkipReason = nil, ""
 			nr.Error = ""
@@ -678,7 +680,13 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			}
 			nr.FinishedAt = time.Time{}
 			if id == nodeID {
-				nr.Feedback = note
+				if kept := feedbackInstruction(nr.Feedback); !newInstruction && kept != "" {
+					// A rerun without a new reason continues the instruction
+					// the node was given, with the last failure attached.
+					nr.Feedback = feedbackWithFailure(kept, previousError)
+				} else {
+					nr.Feedback = note
+				}
 			} else {
 				nr.Feedback = ""
 			}
