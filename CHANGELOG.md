@@ -2,6 +2,29 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## 0.14.0 — Preview egress switch, RSI workbench switch and evolution retry fix
+
+Released: 2026-12-17
+
+This release contains the fork changes merged after 0.13.0 (#98–#100). It includes no new upstream sync: upstream commits after v0.4.5 (0c98b64a) are not included.
+
+**Before you upgrade (from 0.13.0, PostgreSQL or MySQL)**. Installations on 0.12.0 or earlier upgrade to 0.13.0 first, following its notes below.
+
+- **Back up the database and `.env` yourself**, with the same commands as under 0.11.0 (file name `loopforge-0.13.0.sql`). The upgrade writes no automatic dump, and rolling back needs one.
+- **The RSI workbench (evolution) becomes hidden** for every user until a platform administrator turns it on under 平台管理 → 功能开关 (#100). This hides the entries only: the evolution API and SOP policies that are already enabled keep running in the background.
+
+**Upgrading an existing installation (from 0.13.0)**:
+1. `git fetch --tags && git checkout v0.14.0 && ./start.sh pull`. It keeps the existing `.env`, pulls `ghcr.io/goodloris/loopforge:0.14.0` and the browser sidecar `ghcr.io/goodloris/loopforge:browser-0.14.0`, starts 0.14.0 and replays the seeds through `scripts/install-schema-extensions.sh`. **No manual SQL is needed.** `070_compose_preview_egress.sql` is additive DDL that startup AutoMigrate also creates; the copies in `migrations/` and `migrations/postgres/` are for external databases (optional). The RSI workbench switch is stored in the existing `platform_settings` row and needs no migration. No new `.env` variable is required.
+2. Execution machines: the runner still reports **0.17.0**. Runners on auto-update (the default) install the new build before their next claimed task and keep their id. A preview host applies the egress switch only once it runs the new build.
+
+**Rolling back to 0.13.0**: keep the platform stopped (`./start.sh stop platform`), recreate the database and load the dump taken before the upgrade (same commands as in the 0.12.0 release notes), then `git checkout v0.13.0 && ./start.sh`. Work done on 0.14.0 after the dump is lost.
+
+### Changes
+
+- Compose previews get an **outbound network** switch (允许出站) on the preview host card, off by default (#98). When it is on, environments deployed afterwards get non-internal `default` and repository networks and can reach the internet and the host gateway, which lowers their isolation; the edge network, resource limits and validation are unchanged. Only platform administrators can change it, on the card, with `PUT /api/runners/{id}/preview-host/egress`, or with `AGENTFLOW_COMPOSE_PREVIEW_EGRESS=true` on the control plane (which locks the card). The switch is stamped on each deploy, so running environments need a redeploy; a redeploy of the same commit is no longer a no-op when the switch changed. Migration 070 adds `compose_preview_hosts.egress`.
+- The RSI workbench gets a platform switch, hidden by default (#100). A platform administrator turns it on under 平台管理 → 功能开关, or with `GET/PUT /api/platform/features`; `/api/bootstrap` exposes `evolutionWorkbenchVisible`. When it is off, the sidebar entry, `#/evolution`, the command palette and the run-detail 反馈问题 / 钉为回归样本 actions are hidden. The change applies without a restart; other members see it after a reload.
+- The RSI workbench no longer retries a proposal forever when a LOOP's samples cannot be replayed (#99). Git-bound samples are skipped instead of failing the whole proposal, and a proposal with no replayable sample fails with 「没有可回放的样本：…」 without calling the improver. An SOP whose latest 20 runs contain no replayable one is not triggered automatically, and the workbench shows the reason. The retry cooldown after a failure without a candidate starts at 10 minutes and doubles up to 24 hours. Issue titles show the latest real occurrence, and proposal pages use the cluster that affects the most runs. Failed proposals already created are not cleaned up.
+
 ## 0.13.0 — `.loopool/` repository files, public preview links and run recovery fixes
 
 Released: 2026-12-13
