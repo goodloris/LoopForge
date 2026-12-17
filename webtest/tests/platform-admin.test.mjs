@@ -43,7 +43,7 @@ test('platform admin panel loads metrics, searches, filters, grants, revokes, an
   assert.equal(app.evaluate(`state.currentView`), 'agents');
 });
 
-test('platform admin tabs separate all five settings sections and support keyboard navigation', async (t) => {
+test('platform admin tabs separate all six settings sections and support keyboard navigation', async (t) => {
   const app = await loadApp();
   t.after(app.close);
   app.evaluate(`state.currentUser={...state.data.users[0],isGuest:false,isPlatformAdmin:true}`);
@@ -51,6 +51,7 @@ test('platform admin tabs separate all five settings sections and support keyboa
   app.router.get('/api/platform/accounts', { signupEnabled: true, accounts: [1, 2, 3].map((id) => ({ userId: id, loginName: `user${id}`, admin: id === 1, password: true, codeBuddyApiKeyConfigured: false })) });
   app.router.get(/^\/api\/platform\/codebuddy-key/, { configured: true, internetEnvironment: '', models: ['glm-5.1'], updatedBy: 'owner', catalog: [{ id: 'glm-5.1', name: 'GLM-5.1' }, { id: 'kimi-k2.6', name: 'Kimi-K2.6' }] });
   app.router.get('/api/platform/public-url', { source: 'env', value: 'https://loopforge.example.com', envValue: 'https://loopforge.example.com' });
+  app.router.get('/api/platform/features', { evolutionWorkbenchVisible: false });
   app.evaluate(`renderPlatformAdminPanel()`);
   await settle(8);
   const host = app.document.querySelector('#platformAdminPanel');
@@ -79,9 +80,12 @@ test('platform admin tabs separate all five settings sections and support keyboa
   assert.equal(tab('publicUrl').getAttribute('aria-selected'), 'true');
   assert.equal(app.document.activeElement, tab('publicUrl'));
   arrow('ArrowRight');
+  assert.deepEqual(shown(), ['features']);
+  assert.equal(panel('features').querySelector('input[name="evolutionWorkbenchVisible"]').checked, false, 'the RSI workbench switch reflects the server value');
+  arrow('ArrowRight');
   assert.deepEqual(shown(), ['accounts'], 'arrow keys wrap around');
   arrow('ArrowLeft');
-  assert.deepEqual(shown(), ['publicUrl'], 'arrow keys wrap back to the final tab');
+  assert.deepEqual(shown(), ['features'], 'arrow keys wrap back to the final tab');
   arrow('ArrowRight');
   arrow('ArrowRight');
   assert.deepEqual(shown(), ['admins']);

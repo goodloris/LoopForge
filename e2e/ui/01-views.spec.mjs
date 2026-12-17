@@ -15,6 +15,9 @@ const TITLES = {
 };
 // Only offered for some roles; the app redirects otherwise.
 const CONDITIONAL = ['platform'];
+// Behind a platform switch (平台管理 → 功能开关): checked only when its
+// sidebar entry is shown on this instance.
+const SWITCHED = ['evolution'];
 const ASSET_VIEWS = ['rules', 'skills', 'sandboxes'];
 const RETIRED = ['metrics', 'businessDomains', 'businessDomainManagement'];
 const projects = [process.env.AGENTFLOW_E2E_VIEW_PROJECT || 'welcome', null];
@@ -50,6 +53,24 @@ test('the hidden 通道管理 (bots) entry is gone and its route redirects', asy
   await page.goto('about:blank');
   await page.goto('/#/bots');
   await expect(page.locator('#botsView')).toBeHidden();
+  await expect(page.locator('#pageTitle')).not.toHaveText('');
+  expect(errors).toEqual([]);
+});
+
+// RSI工作台 is off on a fresh platform: its nav entry is hidden and a direct
+// route does not open the view.
+test('the RSI workbench is hidden by default and its route redirects', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/collaboration');
+  await expect(page.locator('#pageTitle')).toHaveText(TITLES.collaboration);
+  // Bootstrap always sends the switch; wait for it instead of the title, which
+  // the chat home can show before bootstrap finishes.
+  await page.waitForFunction(() => 'evolutionWorkbenchVisible' in (state.data || {}));
+  test.skip(await page.evaluate(() => state.data.evolutionWorkbenchVisible === true), 'this instance has the RSI workbench turned on');
+  await expect(page.locator('.platform-sidebar .nav[data-view="evolution"]')).toBeHidden();
+  await page.goto('about:blank');
+  await page.goto('/#/evolution');
+  await expect(page.locator('#evolutionView')).toBeHidden();
   await expect(page.locator('#pageTitle')).not.toHaveText('');
   expect(errors).toEqual([]);
 });
@@ -113,6 +134,7 @@ for (const project of projects) {
     for (const view of views) {
       await test.step(view, async () => {
         const before = errors.length;
+        if (SWITCHED.includes(view) && !(await page.locator(`.platform-sidebar .nav[data-view="${view}"]`).first().isVisible())) return;
         await page.evaluate(v => { location.hash = `#/${v}`; }, view);
         if (CONDITIONAL.includes(view)) {
           await page.waitForTimeout(500);

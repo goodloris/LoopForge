@@ -325,6 +325,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/platform/public-url", api.platformSetting.publicURL)
 	g.PUT("/api/platform/public-url", api.platformSetting.publicURL)
 	g.DELETE("/api/platform/public-url", api.platformSetting.publicURL)
+	g.GET("/api/platform/features", api.platformSetting.features)
+	g.PUT("/api/platform/features", api.platformSetting.features)
 	g.GET("/api/platform/git-http-hosts", api.httpHostTrust.list)
 	g.POST("/api/platform/git-http-hosts", api.httpHostTrust.save)
 	g.DELETE("/api/platform/git-http-hosts/:host", api.httpHostTrust.remove)
@@ -996,6 +998,9 @@ func (s *Server) bootstrap(c *gin.Context) {
 		// (AGENTFLOW_DEFAULT_EXECUTOR). The web hides CodeBuddy-only
 		// setup when it is not codebuddy.
 		"defaultExecutor": repo.DefaultExecutorID(),
+		// Platform switch (平台管理 → 功能开关); the RSI workbench is hidden
+		// unless an administrator turns it on.
+		"evolutionWorkbenchVisible": s.repo.PlatformSettings().EvolutionWorkbenchVisible,
 	})
 }
 
