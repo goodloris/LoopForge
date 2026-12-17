@@ -44,6 +44,38 @@ func TestComposePreviewHostVersionOnlyGrows(t *testing.T) {
 	}
 }
 
+// SetComposePreviewEgress toggles the egress switch without bumping the
+// version (the secret is unchanged) and refuses a runner that is not the
+// current host.
+func TestSetComposePreviewEgress(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	host, err := s.SetComposePreviewHost("r1", "http://{id}.example:8088", "secret-1", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host.Egress {
+		t.Fatal("new host should default to egress off")
+	}
+	on, err := s.SetComposePreviewEgress("r1", true, 9)
+	if err != nil || !on.Egress || on.Version != host.Version {
+		t.Fatalf("enable egress = %+v %v (version was %d)", on, err, host.Version)
+	}
+	if cur, ok := s.ComposePreviewHost(); !ok || !cur.Egress {
+		t.Fatalf("egress not persisted: %+v", cur)
+	}
+	if _, err := s.SetComposePreviewEgress("r2", true, 9); !errors.Is(err, ErrPreviewHostChanged) {
+		t.Fatalf("egress on other runner = %v", err)
+	}
+	off, err := s.SetComposePreviewEgress("r1", false, 9)
+	if err != nil || off.Egress {
+		t.Fatalf("disable egress = %+v %v", off, err)
+	}
+}
+
 // A deploy claim never moves an environment that still lives on another
 // runner; once it is destroyed there, the new runner may take it.
 func TestClaimPreviewEnvironmentDeployRefusesOtherRunner(t *testing.T) {

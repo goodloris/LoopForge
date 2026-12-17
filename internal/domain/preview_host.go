@@ -52,7 +52,11 @@ type ComposePreviewHost struct {
 	PreviousSecret string `json:"-"`
 	// Public lets anyone with a preview URL open it, without the one-time
 	// ticket from the platform. On by default.
-	Public    bool      `json:"public"`
+	Public bool `json:"public"`
+	// Egress is the outbound network switch: when on, previews deployed
+	// afterwards can reach the internet (their networks are not internal).
+	// Off by default, so previews stay isolated.
+	Egress    bool      `json:"egress"`
 	Version   int64     `json:"version"`
 	UpdatedBy int64     `json:"updatedBy,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`

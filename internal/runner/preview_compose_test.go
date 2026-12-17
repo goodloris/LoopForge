@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"agentflow/internal/domain"
 )
 
 // The fixture is `docker compose config --format json --no-normalize` of
@@ -205,7 +207,7 @@ func minimalPreviewConfig(t *testing.T) map[string]any {
 
 func TestPreviewComposeOverride(t *testing.T) {
 	target := previewComposeTarget{Service: "web", Port: 8080, Services: []string{"seed", "web", "worker"}, Built: []string{"web"}, Networks: []string{"backend"}, Volumes: []string{"data"}}
-	raw, err := previewComposeOverride("pe-0123456789", target)
+	raw, err := previewComposeOverride("pe-0123456789", target, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,6 +238,74 @@ func TestPreviewComposeOverride(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("override =\n%s", raw)
+	}
+}
+
+// TestPreviewComposeOverrideEgress checks that the egress switch flips only
+// the internal flag of the default and repository networks, leaving the edge
+// network and every service limit untouched.
+func TestPreviewComposeOverrideEgress(t *testing.T) {
+	target := previewComposeTarget{Service: "web", Port: 8080, Services: []string{"web"}, Networks: []string{"backend"}}
+	raw, err := previewComposeOverride("pe-0123456789", target, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	networks := got["networks"].(map[string]any)
+	for _, name := range []string{"default", "backend"} {
+		net := networks[name].(map[string]any)
+		if net["internal"] != false {
+			t.Fatalf("egress on: network %s internal = %v, want false", name, net["internal"])
+		}
+	}
+	edge := networks["edge"].(map[string]any)
+	if edge["external"] != true || edge["name"] != "lf-edge-pe-0123456789" {
+		t.Fatalf("egress on: edge network changed: %v", edge)
+	}
+	// Default (egress off) must keep internal: true.
+	off, err := previewComposeOverride("pe-0123456789", target, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offGot map[string]any
+	if err := json.Unmarshal(off, &offGot); err != nil {
+		t.Fatal(err)
+	}
+	if offGot["networks"].(map[string]any)["default"].(map[string]any)["internal"] != true {
+		t.Fatal("egress off: default network should stay internal: true")
+	}
+}
+
+// TestPreviewDeployUnchangedEgress: toggling egress and redeploying the same
+// SHA must not be a no-op, or the documented "redeploy to apply" would
+// silently keep the old network isolation.
+func TestPreviewDeployUnchangedEgress(t *testing.T) {
+	ready := previewState{Status: domain.PreviewEnvReady, SHA: "abc", Host: "h"}
+	spec := domain.RunnerPreviewSpec{SHA: "abc", Host: "h"}
+	if !previewDeployUnchanged(ready, spec) {
+		t.Fatal("same SHA, host and egress should be a no-op")
+	}
+	on := spec
+	on.AllowEgress = true
+	if previewDeployUnchanged(ready, on) {
+		t.Fatal("egress turned on must redeploy")
+	}
+	readyOn := ready
+	readyOn.AllowEgress = true
+	if previewDeployUnchanged(readyOn, spec) {
+		t.Fatal("egress turned off must redeploy")
+	}
+	// A state file written before the switch existed has no allowEgress:
+	// it reads as off, so an egress-off deploy stays a no-op.
+	var old previewState
+	if err := json.Unmarshal([]byte(`{"status":"ready","sha":"abc","host":"h"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if !previewDeployUnchanged(old, spec) || previewDeployUnchanged(old, on) {
+		t.Fatal("legacy state file should read as egress off")
 	}
 }
 

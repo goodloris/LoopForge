@@ -186,6 +186,39 @@ func TestComposePreviewConfigProblem(t *testing.T) {
 	}
 }
 
+// TestComposePreviewEgressConfig covers the env-var parsing (off by default,
+// opt-in) and that the settings source carries the host's egress flag.
+func TestComposePreviewEgressConfig(t *testing.T) {
+	// LoadComposePreviewConfig reads the env var, off unless it opts in.
+	for value, want := range map[string]bool{"": false, "off": false, "true": true, " ON ": true} {
+		t.Setenv("AGENTFLOW_COMPOSE_PREVIEW_EGRESS", value)
+		if got := LoadComposePreviewConfig().Egress; got != want {
+			t.Errorf("AGENTFLOW_COMPOSE_PREVIEW_EGRESS=%q: egress = %v", value, got)
+		}
+	}
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{"", false}, {"false", false}, {"0", false}, {"nope", false}, {"true", true}, {"1", true}, {"YES", true}, {"on", true}} {
+		if got := composePreviewEgressEnv(tc.value); got != tc.want {
+			t.Errorf("composePreviewEgressEnv(%q) = %v, want %v", tc.value, got, tc.want)
+		}
+	}
+	e, _ := cvEEngine(t)
+	if _, err := e.repo.SetComposePreviewHost("preview-host", "http://{id}.10-0-0-1.sslip.io:8088", strings.Repeat("s", 32), 1); err != nil {
+		t.Fatal(err)
+	}
+	if e.ComposePreview().Egress {
+		t.Fatal("host egress should default off")
+	}
+	if _, err := e.repo.SetComposePreviewEgress("preview-host", true, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !e.ComposePreview().Egress {
+		t.Fatal("ComposePreview did not surface host egress")
+	}
+}
+
 func TestComposePreviewRunnerGate(t *testing.T) {
 	e, _ := cvEEngine(t)
 	cfg := previewTestConfig()
@@ -260,7 +293,7 @@ func TestDeployComposePreviews(t *testing.T) {
 	}
 	spec, inv := tasks[0].Preview, tasks[0].Invocation
 	if tasks[0].Action != domain.RunnerTaskActionPreviewDeploy || tasks[0].RunnerID != runner.ID || spec.EnvID != envID || spec.SHA != withSHA || spec.Ref != "with" ||
-		spec.Host != cfg.Host(envID) || spec.Env["PREVIEW_ADMIN_PASSWORD"] != env.AdminPassword || spec.Env["LF_PREVIEW_ID"] != envID ||
+		spec.Host != cfg.Host(envID) || spec.Env["PREVIEW_ADMIN_PASSWORD"] != env.AdminPassword || spec.Env["LF_PREVIEW_ID"] != envID || spec.AllowEgress ||
 		inv == nil || inv.GitHTTPUserID != 1 || len(inv.Repositories) != 1 || inv.Repositories[0].CloneURL != bare {
 		t.Fatalf("task = %+v spec=%+v inv=%+v", tasks[0], spec, inv)
 	}
@@ -277,6 +310,16 @@ func TestDeployComposePreviews(t *testing.T) {
 	}
 	if n := len(fake.dispatched()); n != 2 {
 		t.Fatalf("rerun dispatched %d tasks", n)
+	}
+
+	// Egress on: the switch rides the deploy spec.
+	egressCfg := cfg
+	egressCfg.Egress = true
+	if _, err := e.deployComposePreviews(ctx, rerun, domain.PreviewDeployNodeID, egressCfg, runner, previewHeads(rerun, withSHA, withoutSHA)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.dispatched(); len(got) != 3 || !got[2].Preview.AllowEgress {
+		t.Fatalf("egress deploy not stamped: %d tasks", len(got))
 	}
 
 	// Runner failure fails the node and records last_error.

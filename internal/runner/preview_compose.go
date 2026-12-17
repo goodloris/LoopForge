@@ -179,7 +179,13 @@ func validatePreviewCompose(cfg map[string]any, within func(string) bool) (previ
 // internal, and only the entry service on the preview's edge network under
 // the alias lf-<envId>. Everything is labelled lf.preview=<envId> for the
 // teardown leftover count. JSON is valid YAML.
-func previewComposeOverride(envID string, target previewComposeTarget) ([]byte, error) {
+//
+// allowEgress is the platform egress switch: when off (the default) the
+// default and repository networks are internal, so the preview has no route
+// out; when on they are not internal, so containers reach the internet (and
+// the host gateway). The edge network is always separate and inbound-only.
+func previewComposeOverride(envID string, target previewComposeTarget, allowEgress bool) ([]byte, error) {
+	internal := !allowEgress
 	labels := map[string]string{previewLabel: envID}
 	services := map[string]any{}
 	for _, name := range target.Services {
@@ -201,13 +207,14 @@ func previewComposeOverride(envID string, target previewComposeTarget) ([]byte, 
 		svc["networks"] = nets
 		services[name] = svc
 	}
-	// internal: no route out of the preview and no path to host services.
+	// internal: no route out of the preview and no path to host services,
+	// unless the platform egress switch is on.
 	networks := map[string]any{
-		"default": map[string]any{"internal": true, "labels": labels},
+		"default": map[string]any{"internal": internal, "labels": labels},
 		"edge":    map[string]any{"name": previewEdge(envID), "external": true},
 	}
 	for _, name := range target.Networks {
-		networks[name] = map[string]any{"internal": true, "labels": labels}
+		networks[name] = map[string]any{"internal": internal, "labels": labels}
 	}
 	doc := map[string]any{"services": services, "networks": networks}
 	if len(target.Volumes) > 0 {

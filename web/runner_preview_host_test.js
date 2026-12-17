@@ -22,7 +22,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(['runnerApplyPreviewHostFlag', 'runnerVersionAtLeast', 'runnerPreviewHostBlocker', 'runnerPreviewDefaultBaseURL',
-  'runnerPreviewEdgeLabel', 'runnerPreviewSecretUnsynced', 'runnerPreviewPublicHTML', 'runnerPreviewHostHTML', 'runnerPreviewHostStatusText'].map(extract).join('\n'), context);
+  'runnerPreviewEdgeLabel', 'runnerPreviewSecretUnsynced', 'runnerPreviewPublicHTML', 'runnerPreviewEgressHTML', 'runnerPreviewHostHTML', 'runnerPreviewHostStatusText'].map(extract).join('\n'), context);
 els.bindPreviewHost.checked = true;
 context.runnerApplyPreviewHostFlag();
 assert.equal(els.bindPreviewHostFlag.hidden, false);
@@ -69,6 +69,17 @@ card = context.runnerPreviewHostHTML(runner);
 assert.match(card, /公开访问已关闭/);
 assert.doesNotMatch(card, /data-preview-public/);
 assert.match(code, /querySelectorAll\('\[data-preview-public\]'\)\.forEach\(input=>input\.onchange=\(\)=>setPreviewHostPublic/);
+// Egress (outbound) switch: admins get a checkbox, members a line; copy says
+// it takes effect on the next deploy. Default off.
+context.state.previewHost = {source: 'settings', runnerId: 'r1', baseUrl: 'http://{id}.preview.example:8088', canManage: true, minRunnerVersion: '0.14.2', egress: true};
+card = context.runnerPreviewHostHTML({...runner, status: 'online', previewHost: {...report, verify: 'listening'}});
+assert.match(card, /<input type="checkbox" data-preview-egress="r1" checked> 允许出站/);
+assert.match(card, /下次部署生效/);
+context.state.previewHost = {...context.state.previewHost, egress: false, canManage: false};
+card = context.runnerPreviewHostHTML(runner);
+assert.match(card, /出站访问已关闭/);
+assert.doesNotMatch(card, /data-preview-egress/);
+assert.match(code, /querySelectorAll\('\[data-preview-egress\]'\)\.forEach\(input=>input\.onchange=\(\)=>setPreviewHostEgress/);
 context.state.previewHost = {...context.state.previewHost, canManage: true};
 // Members see the host but no controls; environment configuration locks the page.
 context.state.previewHost = {...context.state.previewHost, canManage: false};
