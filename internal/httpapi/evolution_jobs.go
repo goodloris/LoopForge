@@ -172,13 +172,7 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		h.failProposal(p, "资产已删除")
 		return
 	}
-	plans := h.planReplays(p, finding, asset)
-	for _, plan := range plans {
-		if err := h.engine.ValidateEvolutionReplay(plan.Run); err != nil {
-			h.failProposal(p, "样本 "+plan.Run.ID+" 不可回放："+err.Error())
-			return
-		}
-	}
+	plans, skipped := h.replayablePlans(h.planReplays(p, finding, asset))
 	evidence := []evolution.Evidence{}
 	for _, plan := range plans {
 		if plan.Group == domain.EvoGroupDiagnosis {
@@ -187,6 +181,10 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		}
 	}
 	if len(evidence) == 0 {
+		if skipped != "" {
+			h.failProposal(p, "没有可回放的样本："+skipped)
+			return
+		}
 		h.failProposal(p, "没有可回放的样本（样本运行可能已删除、仍在运行，或不属于可回放的 LOOP）")
 		return
 	}
@@ -233,6 +231,25 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		h.startReplay(p, plan, asset, overrides, user)
 	}
 	h.sweepProposal(p, time.Now().UTC())
+}
+
+// replayablePlans drops samples whose runs cannot be replayed in isolation
+// (for example Git-bound runs) instead of letting one of them veto the whole
+// proposal. skipped describes the first rejection so a proposal left with no
+// sample can say why.
+func (h *evolutionHandlers) replayablePlans(plans []evolution.SamplePlan) ([]evolution.SamplePlan, string) {
+	kept := make([]evolution.SamplePlan, 0, len(plans))
+	skipped := ""
+	for _, plan := range plans {
+		if err := h.engine.ValidateEvolutionReplay(plan.Run); err != nil {
+			if skipped == "" {
+				skipped = "样本 " + plan.Run.ID + " 不可回放：" + err.Error()
+			}
+			continue
+		}
+		kept = append(kept, plan)
+	}
+	return kept, skipped
 }
 
 // planReplays picks diagnosis / holdout failures from the finding, pinned

@@ -406,7 +406,72 @@ func (h *evolutionHandlers) optimizeSOP(c *gin.Context) {
 	c.JSON(http.StatusOK, evoProposalView(p, false))
 }
 
-const evoSOPFailedRetryCooldown = 10 * time.Minute
+const (
+	evoSOPFailedRetryCooldown    = 10 * time.Minute
+	evoSOPFailedRetryCooldownMax = 24 * time.Hour
+	// evoSOPReplayScanLimit bounds how many recent runs are checked when
+	// deciding whether an SOP has any replayable sample at all.
+	evoSOPReplayScanLimit = 20
+)
+
+// sopFailedRetryCooldown doubles the retry cooldown for each consecutive
+// proposal that failed before producing a candidate (non-replayable samples,
+// improver errors, static check), capped at evoSOPFailedRetryCooldownMax.
+// These failures never reach the no-gain counter, so without this backoff a
+// persistent pre-generation error is retried every 10 minutes indefinitely.
+func sopFailedRetryCooldown(proposals []domain.EvoProposal) time.Duration {
+	sorted := append([]domain.EvoProposal(nil), proposals...)
+	// Same order as evolution.DetermineSOPStage, so the streak starts at its "last".
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if !sorted[i].UpdatedAt.Equal(sorted[j].UpdatedAt) {
+			return sorted[i].UpdatedAt.After(sorted[j].UpdatedAt)
+		}
+		return sorted[i].CreatedAt.After(sorted[j].CreatedAt)
+	})
+	streak := 0
+	for _, p := range sorted {
+		if p.Status != domain.EvoProposalFailed || strings.TrimSpace(p.CandidateContent) != "" {
+			break
+		}
+		streak++
+	}
+	cooldown := evoSOPFailedRetryCooldown
+	for i := 1; i < streak && cooldown < evoSOPFailedRetryCooldownMax; i++ {
+		cooldown *= 2
+	}
+	return min(cooldown, evoSOPFailedRetryCooldownMax)
+}
+
+// sopReplayBlockReason reports why none of the SOP's recent runs can be
+// replayed (e.g. every run binds a Git repository), or "" when at least one
+// can. An SOP without a replayable sample can never validate a proposal, so
+// auto-triggering it only produces failed proposals.
+func (h *evolutionHandlers) sopReplayBlockReason(sopRuns []domain.Run) string {
+	if h.engine == nil {
+		return ""
+	}
+	checked, first := 0, ""
+	for _, run := range sopRuns {
+		if run.ExecutionContext.IsEvolutionReplay() {
+			continue
+		}
+		if checked >= evoSOPReplayScanLimit {
+			break
+		}
+		checked++
+		err := h.engine.ValidateEvolutionReplay(run)
+		if err == nil {
+			return ""
+		}
+		if first == "" {
+			first = err.Error()
+		}
+	}
+	if checked == 0 {
+		return ""
+	}
+	return fmt.Sprintf("近 %d 次运行都不可回放，无法验证优化提案：%s", checked, first)
+}
 
 func (h *evolutionHandlers) maybeSweepSOPBatches(now time.Time) {
 	h.sopBatchM.Lock()
@@ -481,6 +546,10 @@ func (h *evolutionHandlers) checkSOPBatchAutoTriggerWithRuns(policy domain.EvoSO
 		log.Printf("evolution sop auto-batch %s/%s skipped: %s", policy.ProjectID, wf.ID, reason)
 		return
 	}
+	if reason := h.sopReplayBlockReason(sopRuns); reason != "" {
+		log.Printf("evolution sop auto-batch %s/%s skipped: %s", policy.ProjectID, wf.ID, reason)
+		return
+	}
 	assetKeys := h.collectSOPAssetKeys(wf, sopRuns)
 	allFindings := h.repo.EvoFindings(policy.ProjectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	findings := h.sopFindings(allFindings, wf.ID, assetKeys)
@@ -498,7 +567,7 @@ func (h *evolutionHandlers) checkSOPBatchAutoTriggerWithRuns(policy domain.EvoSO
 	// If the most recent proposal failed without any newer run since then, respect
 	// a brief cooldown to avoid tight failure loops while still recovering automatically.
 	if last != nil && last.Status == domain.EvoProposalFailed && len(sopRuns) > 0 && !sopRuns[0].CreatedAt.After(last.UpdatedAt) {
-		if now.Sub(last.UpdatedAt) < evoSOPFailedRetryCooldown {
+		if now.Sub(last.UpdatedAt) < sopFailedRetryCooldown(sopProposals) {
 			log.Printf("evolution sop auto-batch %s/%s in cooldown after failed proposal %s (%s)", policy.ProjectID, wf.ID, last.ID, last.Error)
 			return
 		}
@@ -1256,7 +1325,7 @@ func (h *evolutionHandlers) computeSOPSummary(
 	pendingRuns := countSOPPendingRuns(sopRuns, sopProposals, policy.BatchSize)
 	autoBlockReason := ""
 	if stage == domain.EvoSOPStageMonitor && policy.Enabled && pendingRuns >= policy.BatchSize {
-		autoBlockReason = h.diagnoseSOPAutoBlockReason(projectID, wf, policy, budget, sopRuns, last, time.Now().UTC())
+		autoBlockReason = h.diagnoseSOPAutoBlockReason(projectID, wf, policy, budget, sopRuns, sopProposals, time.Now().UTC())
 	}
 
 	model := strings.TrimSpace(policy.Model)
@@ -1343,7 +1412,7 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 	policy domain.EvoSOPPolicy,
 	budget domain.EvoBudgetStatus,
 	sopRuns []domain.Run,
-	last *domain.EvoProposal,
+	proposals []domain.EvoProposal,
 	now time.Time,
 ) string {
 	if budget.Exceeded {
@@ -1352,8 +1421,12 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 	if reason := evolution.DiagnoseUnsatisfiableAssertions(policy.Assertions, sopRuns); reason != "" {
 		return reason
 	}
+	if reason := h.sopReplayBlockReason(sopRuns); reason != "" {
+		return reason
+	}
+	_, _, last := evolution.DetermineSOPStage(proposals)
 	if last != nil && last.Status == domain.EvoProposalFailed && len(sopRuns) > 0 && !sopRuns[0].CreatedAt.After(last.UpdatedAt) {
-		if remain := evoSOPFailedRetryCooldown - now.Sub(last.UpdatedAt); remain > 0 {
+		if remain := sopFailedRetryCooldown(proposals) - now.Sub(last.UpdatedAt); remain > 0 {
 			return fmt.Sprintf("上次优化刚失败，冷却中（约 %d 分钟后自动重试），也可点击右侧按钮立即重试", max(1, int(remain.Minutes())+1))
 		}
 	}

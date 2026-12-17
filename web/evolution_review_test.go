@@ -44,3 +44,13 @@ func TestEvolutionSOPInteraction(t *testing.T) {
 		t.Fatalf("evolution sop interaction: %v\n%s", err, out)
 	}
 }
+
+func TestEvolutionTitleInteraction(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	if out, err := exec.Command(node, "evolution_title_test.js").CombinedOutput(); err != nil {
+		t.Fatalf("evolution title interaction: %v\n%s", err, out)
+	}
+}
