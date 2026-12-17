@@ -231,6 +231,108 @@ func TestConversationPreviewTeardown(t *testing.T) {
 	}
 }
 
+func TestConversationPreviewTeardownWithoutTTL(t *testing.T) {
+	e, st := cvEEngine(t)
+	cfg := previewTestConfig()
+	e.SetComposePreview(cfg)
+	e.SetComposePreviewConversationTTL(0)
+	if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+		t.Fatal(err)
+	}
+	_ = startFakePreviewRunner(t, e, func(domain.RunnerTask) (string, string, string) {
+		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvDestroyed})
+		return domain.RunnerTaskSuccess, string(raw), ""
+	})
+	for _, id := range []string{"old", "archived"} {
+		if err := st.PutAssistantSession(1, domain.AssistantSession{ID: id, Title: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetAssistantSessionArchived(1, "archived", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutIssue(domain.Issue{ID: "done", ProjectID: "proj", Title: "done", Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().UTC().Add(-365 * 24 * time.Hour)
+	envs := map[string]domain.PreviewEnvironment{
+		// A year without a deploy: the live conversation keeps it.
+		"pe-old": {ConversationID: "old", Status: domain.PreviewEnvReady, DeployedAt: old},
+		// A finished requirement is kept while its conversation lives...
+		"pe-issue-live": {ConversationID: "old", IssueID: "done", Status: domain.PreviewEnvReady, DeployedAt: old},
+		// ...and follows the requirement once the conversation is archived.
+		"pe-issue-archived": {ConversationID: "archived", IssueID: "done", Status: domain.PreviewEnvReady, DeployedAt: old},
+		"pe-archived":       {ConversationID: "archived", Status: domain.PreviewEnvReady, DeployedAt: old},
+	}
+	for id, env := range envs {
+		env.ID, env.RunnerID = id, cfg.RunnerID
+		if err := repo.SeedPreviewEnvironment(st, env, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if started := e.SweepPreviewTeardowns(); started != 2 {
+		t.Fatalf("sweep started %d", started)
+	}
+	for _, id := range []string{"pe-issue-archived", "pe-archived"} {
+		waitPreviewStatus(t, e, id, domain.PreviewEnvDestroyed)
+	}
+	for _, id := range []string{"pe-old", "pe-issue-live"} {
+		if env, _ := st.PreviewEnvironment(id); env.Status != domain.PreviewEnvReady {
+			t.Fatalf("%s = %s", id, env.Status)
+		}
+	}
+}
+
+func TestLoadComposePreviewConversationTTL(t *testing.T) {
+	for raw, want := range map[string]struct {
+		ttl time.Duration
+		ok  bool
+	}{
+		"":      {composePreviewConversationTTL, true},
+		"0":     {0, true},
+		"720h":  {720 * time.Hour, true},
+		"0s":    {0, true},
+		"-1h":   {composePreviewConversationTTL, false},
+		"three": {composePreviewConversationTTL, false},
+	} {
+		t.Setenv("AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL", raw)
+		if ttl, ok := LoadComposePreviewConversationTTL(); ttl != want.ttl || ok != want.ok {
+			t.Errorf("%q = %s %v, want %s %v", raw, ttl, ok, want.ttl, want.ok)
+		}
+	}
+}
+
+func TestPreviewRetentionOf(t *testing.T) {
+	e, _ := cvEEngine(t)
+	deployed := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	conv := domain.PreviewEnvironment{ConversationID: "c", DeployedAt: deployed}
+	issue := domain.PreviewEnvironment{ConversationID: "c", IssueID: "i", DeployedAt: deployed}
+	if got := e.PreviewRetentionOf(conv, true); got.Rule != PreviewRetentionConversationTTL || got.ExpiresAt == nil || !got.ExpiresAt.Equal(deployed.Add(composePreviewConversationTTL)) {
+		t.Fatalf("default conversation = %+v", got)
+	}
+	if got := e.PreviewRetentionOf(issue, true); got.Rule != PreviewRetentionRequirement {
+		t.Fatalf("default requirement = %+v", got)
+	}
+	deploying := conv
+	deploying.Status = domain.PreviewEnvDeploying
+	if got := e.PreviewRetentionOf(deploying, true); got.Rule != PreviewRetentionConversationTTL || got.ExpiresAt != nil {
+		t.Fatalf("deploying conversation = %+v", got)
+	}
+	if got := e.PreviewRetentionOf(domain.PreviewEnvironment{LastRunID: "r"}, false); got.Rule != PreviewRetentionManual {
+		t.Fatalf("run = %+v", got)
+	}
+	e.SetComposePreviewConversationTTL(0)
+	if got := e.PreviewRetentionOf(conv, true); got.Rule != PreviewRetentionConversation || got.ExpiresAt != nil {
+		t.Fatalf("no TTL conversation = %+v", got)
+	}
+	if got := e.PreviewRetentionOf(issue, true); got.Rule != PreviewRetentionConversation {
+		t.Fatalf("no TTL live requirement conversation = %+v", got)
+	}
+	if got := e.PreviewRetentionOf(issue, false); got.Rule != PreviewRetentionRequirement {
+		t.Fatalf("no TTL archived requirement conversation = %+v", got)
+	}
+}
+
 func TestParseRemoteBranchTips(t *testing.T) {
 	tips, head := parseRemoteBranchTips("ref: refs/heads/develop\tHEAD\naaa\tHEAD\naaa\trefs/heads/develop\nbbb\trefs/heads/feature\nccc\trefs/tags/v1\n")
 	if head != "develop" || len(tips) != 2 || tips["feature"] != "bbb" {

@@ -695,6 +695,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.DELETE("/api/runs/:id/preview", api.previews.deletePreview)
 	g.GET("/api/runs/:id/preview-envs", api.previewEnvs.runEnvs)
 	g.GET("/api/issues/:id/preview-envs", api.previewEnvs.issueEnvs)
+	g.GET("/api/preview-envs", api.previewEnvs.all)
 	g.POST("/api/preview-envs/:id/ticket", api.previewEnvs.ticket)
 	g.DELETE("/api/preview-envs/:id", api.previewEnvs.destroy)
 	g.GET("/api/preview-host", api.previewHost.get)

@@ -3826,6 +3826,53 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/preview-envs:
+    get:
+      tags: [Runs]
+      operationId: listPreviewEnvironments
+      description: Every compose preview environment that is not destroyed and that the caller may read (platform administrators see all; others those of projects they read and project-less ones of runs they are responsible for), newest deploy first. Each item adds what deployed it (source), the rule that will tear it down (retention) and display names. conversationTitle is only returned to the conversation's creator or for a project-shared conversation; adminPassword follows the per-run and per-requirement lists.
+      parameters:
+        - {name: projectId, in: query, schema: {type: string}}
+        - {name: source, in: query, schema: {type: string, enum: [issue, conversation, run]}}
+        - {name: rule, in: query, schema: {type: string, enum: [conversation, conversation_ttl, requirement, manual]}}
+      responses:
+        "200":
+          description: Live compose preview environments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, adminUser, conversationTtlSeconds, items]
+                properties:
+                  enabled: {type: boolean, description: Whether compose previews are configured on this instance}
+                  public: {type: boolean, description: "Public access is on and the preview host applies it"}
+                  reason: {type: string, description: Why compose previews are disabled}
+                  adminUser: {type: string, description: Application account the admin password belongs to (preview)}
+                  conversationTtlSeconds: {type: integer, description: "How long a conversation environment lives after its last deploy (AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL); 0 means as long as its conversation exists and is not archived"}
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/PreviewEnvironment"
+                        - type: object
+                          required: [source, retention, canDestroy]
+                          properties:
+                            source: {type: string, enum: [issue, conversation, run]}
+                            retention:
+                              type: object
+                              required: [rule]
+                              properties:
+                                rule: {type: string, enum: [conversation, conversation_ttl, requirement, manual], description: "conversation: until the conversation is deleted or archived; conversation_ttl: that, or expiresAt without a new deploy; requirement: until the requirement ends or its MRs are all merged or closed; manual: only a manual teardown"}
+                                expiresAt: {type: string, format: date-time}
+                            projectName: {type: string}
+                            repositoryName: {type: string}
+                            issueTitle: {type: string}
+                            conversationTitle: {type: string}
+                            conversationOwner: {type: string}
+                            conversationLive: {type: boolean, description: The conversation exists and is not archived}
+                            canDestroy: {type: boolean, description: The caller may DELETE it}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /api/preview-envs/{envId}/ticket:
     parameters:
       - $ref: "#/components/parameters/PreviewEnvId"
@@ -3860,7 +3907,7 @@ paths:
     delete:
       tags: [Runs]
       operationId: deletePreviewEnvironment
-      description: Start tearing the environment down on the preview runner (preview_teardown) and return it as destroying. Requires project write access, or being the creator of the conversation that owns an environment without a requirement; other environments without a project are limited to platform administrators and the run's responsible user. Environments are also torn down automatically once the requirement's MRs are merged or closed or the requirement is done, cancelled or closed.
+      description: Start tearing the environment down on the preview runner (preview_teardown) and return it as destroying. Requires project write access, or being the creator of the conversation that owns an environment without a requirement; other environments without a project are limited to platform administrators and the run's responsible user. Environments are also torn down automatically once the requirement's MRs are merged or closed or the requirement is done, cancelled or closed; conversation environments without a requirement once the conversation is deleted or archived or, unless AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL is 0, its TTL (72h by default) passes after the last deploy.
       responses:
         "202":
           description: Teardown started

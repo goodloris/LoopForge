@@ -19,11 +19,49 @@ import (
 // what differs is where the pushed heads come from and that the deploy
 // finishes in the background.
 
-// composePreviewConversationTTL is how long an environment of a conversation
-// without a requirement lives after its last deploy.
-// ponytail: a constant; make it a deployment setting if teams need longer or
-// shorter idle previews.
+// composePreviewConversationTTL is the default for how long an environment of
+// a conversation without a requirement lives after its last deploy;
+// AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL overrides it.
 const composePreviewConversationTTL = 72 * time.Hour
+
+// LoadComposePreviewConversationTTL reads
+// AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL, a Go duration such as 72h or
+// 720h. 0 keeps conversation environments for as long as their conversation
+// exists and is not archived. Unset or invalid values give the 72h default;
+// ok is false for an invalid value so the caller can log it.
+func LoadComposePreviewConversationTTL() (ttl time.Duration, ok bool) {
+	raw := strings.TrimSpace(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL"))
+	if raw == "" {
+		return composePreviewConversationTTL, true
+	}
+	if raw == "0" {
+		return 0, true
+	}
+	ttl, err := time.ParseDuration(raw)
+	if err != nil || ttl < 0 {
+		return composePreviewConversationTTL, false
+	}
+	return ttl, true
+}
+
+// SetComposePreviewConversationTTL sets how long a conversation environment
+// lives after its last deploy; 0 keeps it for the conversation's lifetime.
+func (e *Engine) SetComposePreviewConversationTTL(ttl time.Duration) {
+	if ttl < 0 {
+		ttl = composePreviewConversationTTL
+	}
+	e.composePreviewConversationTTL.Store(int64(ttl))
+	e.composePreviewConversationTTLSet.Store(true)
+}
+
+// ComposePreviewConversationTTL is the effective conversation environment
+// TTL; 0 means the environment lives as long as its conversation.
+func (e *Engine) ComposePreviewConversationTTL() time.Duration {
+	if !e.composePreviewConversationTTLSet.Load() {
+		return composePreviewConversationTTL
+	}
+	return time.Duration(e.composePreviewConversationTTL.Load())
+}
 
 // ConversationPreviewRequest asks to publish the previews of one conversation.
 type ConversationPreviewRequest struct {
@@ -367,7 +405,7 @@ func (e *Engine) TeardownConversationPreviews(conversationID string) int {
 
 // conversationPreviewDue reports whether an environment of a conversation
 // without a requirement should go: the conversation was deleted or archived,
-// or its last deploy is older than composePreviewConversationTTL.
+// or, with a non-zero conversation TTL, its last deploy is older than the TTL.
 // ponytail: the sweep looks each conversation up by primary key, once per
 // environment per minute; batch these lookups with the issue lookups if
 // conversation previews grow into the hundreds.
@@ -380,9 +418,79 @@ func (e *Engine) conversationPreviewDue(env domain.PreviewEnvironment, now time.
 	if !exists || archived {
 		return true
 	}
-	last := env.DeployedAt
-	if last.IsZero() {
-		last = env.UpdatedAt
+	ttl := e.ComposePreviewConversationTTL()
+	return ttl > 0 && env.Status != domain.PreviewEnvDeploying && now.Sub(previewLastDeploy(env)) > ttl
+}
+
+// conversationKeepsPreview reports whether a requirement environment is kept
+// by the conversation that last deployed it: only with a zero conversation
+// TTL (conversation environments live as long as their conversation), and
+// only while that conversation exists and is not archived. A failed lookup
+// keeps the environment this round.
+func (e *Engine) conversationKeepsPreview(env domain.PreviewEnvironment) bool {
+	if env.ConversationID == "" || e.ComposePreviewConversationTTL() != 0 {
+		return false
 	}
-	return env.Status != domain.PreviewEnvDeploying && now.Sub(last) > composePreviewConversationTTL
+	exists, archived, err := e.repo.AssistantSessionPresence(env.ConversationID)
+	if err != nil {
+		log.Printf("compose preview sweep %s: conversation lookup: %v", env.ID, err)
+		return true
+	}
+	return exists && !archived
+}
+
+func previewLastDeploy(env domain.PreviewEnvironment) time.Time {
+	if env.DeployedAt.IsZero() {
+		return env.UpdatedAt
+	}
+	return env.DeployedAt
+}
+
+// Retention rules of a compose preview environment, as listed for
+// administrators: what ends it besides a manual teardown.
+const (
+	// PreviewRetentionConversation: the conversation is deleted or archived.
+	PreviewRetentionConversation = "conversation"
+	// PreviewRetentionConversationTTL: the conversation is deleted or
+	// archived, or ExpiresAt passes without a new deploy.
+	PreviewRetentionConversationTTL = "conversation_ttl"
+	// PreviewRetentionRequirement: the requirement ends or its MRs are all
+	// merged or closed.
+	PreviewRetentionRequirement = "requirement"
+	// PreviewRetentionManual: nothing; only a manual teardown.
+	PreviewRetentionManual = "manual"
+)
+
+// PreviewRetention is the rule that will tear an environment down.
+type PreviewRetention struct {
+	Rule string `json:"rule"`
+	// ExpiresAt is nil when nothing time-based removes the environment
+	// (a pointer so the zero time is omitted instead of sent as year 1).
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+}
+
+// PreviewRetentionOf mirrors previewTeardownDue for display. conversationLive
+// says whether env.ConversationID exists and is not archived; a conversation
+// environment whose conversation is gone keeps its rule (the next sweep
+// removes it), and callers show conversationLive beside it. A deploying
+// environment has no expiry yet: the sweep skips it and the deploy resets it.
+func (e *Engine) PreviewRetentionOf(env domain.PreviewEnvironment, conversationLive bool) PreviewRetention {
+	ttl := e.ComposePreviewConversationTTL()
+	switch {
+	case env.IssueID == "" && env.ConversationID != "":
+		if ttl == 0 {
+			return PreviewRetention{Rule: PreviewRetentionConversation}
+		}
+		if env.Status == domain.PreviewEnvDeploying {
+			return PreviewRetention{Rule: PreviewRetentionConversationTTL}
+		}
+		expires := previewLastDeploy(env).Add(ttl)
+		return PreviewRetention{Rule: PreviewRetentionConversationTTL, ExpiresAt: &expires}
+	case env.IssueID != "":
+		if ttl == 0 && env.ConversationID != "" && conversationLive {
+			return PreviewRetention{Rule: PreviewRetentionConversation}
+		}
+		return PreviewRetention{Rule: PreviewRetentionRequirement}
+	}
+	return PreviewRetention{Rule: PreviewRetentionManual}
 }

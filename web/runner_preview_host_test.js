@@ -19,10 +19,11 @@ const context = {
   state: {},
   $: sel => els[sel.replace('#', '')],
   escapeHTML: s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`),
+  lfT: zh => zh,
 };
 vm.createContext(context);
 vm.runInContext(['runnerApplyPreviewHostFlag', 'runnerVersionAtLeast', 'runnerPreviewHostBlocker', 'runnerPreviewDefaultBaseURL',
-  'runnerPreviewEdgeLabel', 'runnerPreviewSecretUnsynced', 'runnerPreviewPublicHTML', 'runnerPreviewEgressHTML', 'runnerPreviewHostHTML', 'runnerPreviewHostStatusText'].map(extract).join('\n'), context);
+  'runnerPreviewEdgeLabel', 'runnerPreviewSecretUnsynced', 'runnerPreviewPublicHTML', 'runnerPreviewEgressHTML', 'runnerPreviewEnvsJumpHTML', 'runnerPreviewHostHTML', 'runnerPreviewHostStatusText'].map(extract).join('\n'), context);
 els.bindPreviewHost.checked = true;
 context.runnerApplyPreviewHostFlag();
 assert.equal(els.bindPreviewHostFlag.hidden, false);
@@ -54,6 +55,7 @@ card = context.runnerPreviewHostHTML({...runner, previewHost: {...report, verify
 assert.match(card, /data-preview-base-url="r1"/);
 assert.match(card, /data-preview-rotate="r1"/);
 assert.match(card, /data-preview-clear="r1"/);
+assert.match(card, /data-preview-envs-jump>0 个预览环境/);
 assert.match(card, /runner-preview-edge ok/);
 assert.match(context.runnerPreviewHostStatusText(context.state.previewHost), /预览主机：edge-1 · http:\/\/\{id\}\.preview\.example:8088/);
 // Public access: admins get the switch on the host card, members a line;
@@ -107,7 +109,8 @@ assert.match(code, /async function runnerListWithPreviewHosts\(mine,host\)\{\n  
 assert.match(code, /filter\(r=>!ids\.has\(r\.id\)&&\(r\.previewHost\|\|r\.id===host\.runnerId\)\)/);
 // The preview-host button only appears for runners the viewer may manage and
 // that are not already the host; foreign/shared runners get no set-default button.
-assert.match(code, /const actions=!manage\?''\:isHost/);
+// Members only get the environment count on the current host's card.
+assert.match(code, /const actions=!manage\?\(isHost\?runnerPreviewEnvsJumpHTML\(\):''\):isHost/);
 // Upstream v0.4.5 builds the default buttons into a list first.
 assert.match(code, /!shared&&!isPersonalDefault\?`<button/);
 

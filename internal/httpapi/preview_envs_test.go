@@ -194,7 +194,7 @@ func TestPreviewEnvRoutesRegistered(t *testing.T) {
 	router := New(st, engine.New(st, nil), tracker.NewService(), "", "")
 	want := map[string]bool{
 		"GET /api/runs/:id/preview-envs": false, "GET /api/issues/:id/preview-envs": false,
-		"POST /api/preview-envs/:id/ticket": false, "DELETE /api/preview-envs/:id": false,
+		"GET /api/preview-envs": false, "POST /api/preview-envs/:id/ticket": false, "DELETE /api/preview-envs/:id": false,
 		"GET /api/assistant/sessions/:id/preview-envs": false, "POST /api/assistant/sessions/:id/preview-envs": false,
 	}
 	for _, route := range router.Routes() {
