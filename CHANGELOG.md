@@ -2,6 +2,29 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## 0.15.0 — Conversation preview TTL, preview environment list and egress recreate fix
+
+Released: 2026-12-17
+
+This release contains the fork changes merged after 0.14.0 (#103–#104). It includes no new upstream sync: upstream commits after v0.4.5 (0c98b64a) are not included.
+
+**Before you upgrade (from 0.14.0, PostgreSQL or MySQL)**. Installations on 0.13.0 or earlier upgrade to 0.14.0 first, following its notes below.
+
+- **Back up the database and `.env` yourself** (see [Backing up before an upgrade](docs/deployment.md#backing-up-before-an-upgrade), `<old-version>` = `0.14.0`). The upgrade writes no automatic dump, and rolling back needs one.
+
+**Upgrading an existing installation (from 0.14.0)**:
+1. `git fetch --tags && git checkout v0.15.0 && ./start.sh pull`. It keeps the existing `.env`, pulls `ghcr.io/goodloris/loopforge:0.15.0` and the browser sidecar `ghcr.io/goodloris/loopforge:browser-0.15.0`, starts 0.15.0 and replays the seeds through `scripts/install-schema-extensions.sh`. **No manual SQL is needed** on either database: no migration was added since v0.14.0. No new `.env` variable is required; `AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL` is optional and defaults to the previous 72 hours.
+2. Execution machines: the runner still reports **0.17.0**. Runners on auto-update (the default) install the new build before their next claimed task and keep their id. A preview host recreates containers after an egress change, and reports failures per container, only once it runs the new build.
+
+**Rolling back to 0.14.0**: keep the platform stopped, restore the dump taken before the upgrade and start v0.14.0 (see [Rolling back](docs/deployment.md#rolling-back)). Work done on 0.15.0 after the dump is lost.
+
+### Changes
+
+- Conversation preview environments without a requirement can live longer (#104). `AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL` on the control plane takes a Go duration such as `720h`; the default stays 72 hours after the last deploy, and an invalid value keeps 72h and is logged. `0` keeps a conversation environment for as long as its conversation exists and is not archived, and also keeps a requirement environment while the conversation that last deployed it is live, even after the requirement ends or its MRs merge; once that conversation is archived or deleted the requirement rules apply again. With `0`, only archiving, deleting or a manual teardown frees the preview host. `compose.yaml` passes the variable to the platform container.
+- A **预览环境** section at the bottom of the 执行机器 page lists every preview environment that still holds containers, with `GET /api/preview-envs` behind it (#104). Platform administrators see all of them; other users see those of projects they can read and project-less ones from runs they are responsible for. Each card shows what deployed it (requirement, conversation or run, linked), the project, the last deploy and the removal rule (对话存在期间保留, 对话存在且未超期 with the expiry, 需求结束或 MR 合并后回收, or 仅手动销毁), and can be filtered by rule. Destroy is offered where `DELETE /api/preview-envs/{id}` is allowed. The current preview host's card shows the environment count and links to the section. A conversation's title is shown only to its creator or when the conversation is shared with the environment's project.
+- Redeploying a compose preview after toggling **允许出站** no longer leaves it unhealthy (#103). Docker Compose recreated the network but only restarted the containers, so service names stopped resolving; the runner now detects a changed network `internal` flag or a changed recorded egress switch and runs `up` with `--force-recreate` (named volumes are kept). Failed deploys report the extracted reason first, then a status line and log tail per container, unhealthy, restarting and exited containers first, so a noisy service no longer pushes the failing one out of the 6000-byte log.
+- `docs/deployment.md` gains [Backing up before an upgrade](docs/deployment.md#backing-up-before-an-upgrade) and [Rolling back](docs/deployment.md#rolling-back), and releases are prepared with `scripts/prepare-release.sh` and published from `docs/releases/vX.Y.Z.md` with the image digests appended (#102).
+
 ## 0.14.0 — Preview egress switch, RSI workbench switch and evolution retry fix
 
 Released: 2026-12-17
