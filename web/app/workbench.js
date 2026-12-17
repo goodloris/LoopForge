@@ -1835,6 +1835,7 @@ const PLATFORM_TABS=[
   {id:'sharedKey',zh:'共享 CodeBuddy Key',en:'Shared CodeBuddy Key'},
   {id:'gitHostTrust',zh:'Git 主机信任',en:'Git Host Trust'},
   {id:'publicUrl',zh:'外部访问地址',en:'Public Address'},
+  {id:'features',zh:'功能开关',en:'Features'},
 ];
 // The shared CodeBuddy key only matters where CodeBuddy is the default
 // executor; elsewhere the tab is not rendered (the API stays available).
@@ -2008,6 +2009,7 @@ function renderPlatformAdminPanel(){
     ${codeBuddyIsDefault()?platformTabPanel('sharedKey',tab,platformSharedKeyHTML()):''}
     ${platformTabPanel('gitHostTrust',tab,platformSSHHostTrustHTML()+platformHTTPSHostTrustHTML()+platformHTTPHostTrustHTML())}
     ${platformTabPanel('publicUrl',tab,platformPublicURLHTML())}
+    ${platformTabPanel('features',tab,platformFeaturesHTML())}
   `;
   bindPlatformTabs(host);
   loadPlatformAccounts(host);
@@ -2015,6 +2017,7 @@ function renderPlatformAdminPanel(){
   loadPlatformSSHHosts(host);
   loadPlatformHTTPSHosts(host);
   loadPlatformPublicURL(host);
+  loadPlatformFeatures(host);
   loadPlatformHTTPHosts(host);
   loadPlatformAdmins(host);
 }

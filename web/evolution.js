@@ -1457,7 +1457,7 @@ function evoPinError(err){
 
 // ---------- 运行详情：反馈、钉为样本、回放标记 ----------
 function evoDecorateRunDetail(host,r){
-  if(!host||!r)return;
+  if(!host||!r||(typeof evolutionWorkbenchVisible==='function'&&!evolutionWorkbenchVisible()))return;
   if(r.executionContext?.purpose==='evolution_replay'){
     host.querySelector('.run-header-meta')?.insertAdjacentHTML('afterbegin',`<span class="run-meta-chip evo-replay-chip" title="${lfT('修改稿正文的回放运行：不交付需求、不发通知、不计入统计','A replay run of the revised prompt: it delivers no requirement, sends no notifications and is not counted in metrics.')}">${lfT('进化回放','Evolution replay')}</span>`);
     return;

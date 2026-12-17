@@ -1051,6 +1051,7 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
 .personal-settings-card h2{margin-top:0;font-size:18px}
 .personal-settings-card .button{margin-right:8px}
 #platformNavGroup[hidden]{display:none!important}
+.platform-sidebar .nav[data-view="evolution"][hidden]{display:none!important}
 .platform-admin-panel{
   margin:0;
   padding:0;

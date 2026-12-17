@@ -18,9 +18,15 @@ type PlatformSettings struct {
 	// the platform puts into links it sends elsewhere: the account binding
 	// link and the write confirmation link of chat Bots, and the run detail
 	// link of notifications. Empty falls back to AGENTFLOW_PUBLIC_URL.
-	PublicURL string    `json:"publicUrl,omitempty"`
-	UpdatedBy string    `json:"updatedBy,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	PublicURL string `json:"publicUrl,omitempty"`
+	// EvolutionWorkbenchVisible shows the RSI workbench (evolution) entries
+	// in the web UI. Off by default: automatic improvement only fits LOOPs
+	// whose runs can be replayed in isolation, which most code delivery
+	// LOOPs cannot. It only controls display; the evolution API and any
+	// SOP policy already enabled keep running.
+	EvolutionWorkbenchVisible bool      `json:"evolutionWorkbenchVisible,omitempty"`
+	UpdatedBy                 string    `json:"updatedBy,omitempty"`
+	UpdatedAt                 time.Time `json:"updatedAt,omitempty"`
 }
 
 // PublicURLMaxLen bounds the stored address.
