@@ -105,4 +105,37 @@ function load(extra = {}) {
   await busyCtx.destroyPreviewEnv('pe-0123456789', () => reloads++);
   assert.match(busyCtx.toasts[0][0], /正在销毁/);
   assert.equal(reloads, 2);
+
+  // Global list: source, project and removal rule facts; canDestroy hides the button.
+  const ovCtx = load();
+  const overview = {enabled: true, adminUser: 'preview', conversationTtlSeconds: 0, items: [
+    {...ready, id: 'pe-chat', repositoryName: 'shop-web', source: 'conversation', conversationId: 'c-1', conversationTitle: 'Demo <chat>', conversationOwner: 'alice', conversationLive: true, projectId: 'p', projectName: 'Shop', retention: {rule: 'conversation'}, canDestroy: true},
+    {...ready, id: 'pe-run', source: 'run', lastRunId: 'run-7', retention: {rule: 'manual'}, canDestroy: false},
+    {...ready, id: 'pe-ttl', source: 'conversation', conversationId: 'c-2', conversationOwner: 'bob', conversationLive: true, retention: {rule: 'conversation_ttl', expiresAt: '2026-12-20T08:00:00Z'}, canDestroy: true}
+  ]};
+  html = ovCtx.previewEnvOverviewHTML(overview);
+  assert.match(html, /shop-web/, 'repositoryName from the API wins');
+  assert.match(html, /data-preview-env-source="conversation" data-preview-env-source-id="c-1"/);
+  assert.match(html, /Demo &lt;chat>/);
+  assert.match(html, /对话（bob）/, 'a conversation without a visible title is plain text');
+  assert.doesNotMatch(html, /data-preview-env-source-id="c-2"/);
+  assert.match(html, /data-preview-env-source="run" data-preview-env-source-id="run-7"/);
+  assert.match(html, /对话存在期间保留/);
+  assert.match(html, /仅手动销毁/);
+  assert.match(html, /无新部署即回收/);
+  assert.match(html, /data-preview-env-destroy="pe-chat"/);
+  assert.doesNotMatch(html, /data-preview-env-destroy="pe-run"/);
+  html = ovCtx.previewEnvOverviewHTML(overview, 'manual');
+  assert.match(html, /pe-run/);
+  assert.doesNotMatch(html, /pe-chat/);
+  assert.match(ovCtx.previewEnvOverviewHTML({items: []}), /没有运行中的预览环境/);
+  assert.match(ovCtx.previewEnvOverviewHTML(overview, 'requirement'), /没有符合这条回收规则的环境/);
+  html = ovCtx.previewEnvOverviewHTML({items: [
+    {...ready, id: 'pe-gone', source: 'conversation', conversationLive: false, retention: {rule: 'conversation'}},
+    {...ready, id: 'pe-kept', source: 'issue', issueId: 'i-1', conversationLive: true, retention: {rule: 'conversation'}}
+  ]});
+  assert.match(html, /下一轮清理时回收/);
+  assert.match(html, /对话归档后按需求规则回收/);
+  assert.match(ovCtx.previewEnvTTLText(0), /不删除、不归档就一直保留/);
+  assert.match(ovCtx.previewEnvTTLText(72 * 3600), /72 小时后回收/);
 })().catch(err => { console.error(err); process.exit(1); });

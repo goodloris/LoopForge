@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentflow/internal/domain"
@@ -101,6 +102,11 @@ type Engine struct {
 	preview *preview.Service
 	// composePreview configures compose preview environments; zero is off.
 	composePreview ComposePreviewConfig
+	// composePreviewConversationTTL overrides the conversation environment
+	// TTL when composePreviewConversationTTLSet; 0 keeps environments for
+	// their conversation's lifetime.
+	composePreviewConversationTTL    atomic.Int64 // nanoseconds
+	composePreviewConversationTTLSet atomic.Bool
 
 	obsMu      sync.Mutex
 	obsPending []pendingObservation

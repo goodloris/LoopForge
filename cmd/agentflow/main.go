@@ -444,6 +444,14 @@ func attachPreviewStore(e *engine.Engine, s *repo.Store) {
 	e.SetPreview(preview.NewService(s, preview.NewDBStore(s), cfg))
 	compose := engine.LoadComposePreviewConfig()
 	e.SetComposePreview(compose)
+	ttl, ok := engine.LoadComposePreviewConversationTTL()
+	if !ok {
+		log.Printf("compose preview: AGENTFLOW_COMPOSE_PREVIEW_CONVERSATION_TTL is not a duration such as 72h or 0; using %s", ttl)
+	}
+	e.SetComposePreviewConversationTTL(ttl)
+	if ttl == 0 {
+		log.Printf("compose preview: conversation environments live as long as their conversation")
+	}
 	if compose.RunnerID == "" && compose.BaseURL == "" && len(compose.Secret) == 0 {
 		log.Printf("compose preview: AGENTFLOW_COMPOSE_PREVIEW_* not set; using the preview host chosen on the runners page")
 	} else if problem := compose.Problem(); problem != "" {

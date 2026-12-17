@@ -1,6 +1,8 @@
 // Compose preview environment cards (docs/proposals/compose-preview-environments.md),
-// shared by the run detail「预览环境」tab and the requirement drawer's delivery tab.
-// The list comes from GET /api/runs/:id/preview-envs or /api/issues/:id/preview-envs.
+// shared by the run detail「预览环境」tab, the requirement drawer's delivery tab
+// and the 执行机器 page's global「预览环境」section.
+// The list comes from GET /api/runs/:id/preview-envs, /api/issues/:id/preview-envs
+// or, for the global section, GET /api/preview-envs.
 const PREVIEW_ENV_STATUS={
   deploying:['部署中','Deploying','info'],
   ready:['可访问','Ready','success'],
@@ -14,6 +16,7 @@ function previewEnvBadgeHTML(status){
   return `<span class="hui-badge" data-size="sm" data-tone="${tone}"><span class="hui-badge-label">${escapeHTML(previewEnvT(zh,en))}</span></span>`;
 }
 function previewEnvRepoName(env){
+  if(env.repositoryName)return env.repositoryName;
   const repo=(state?.data?.repositories||[]).find(r=>r.id===env.repositoryId);
   return repo?.name||env.repositoryId||'—';
 }
@@ -38,7 +41,9 @@ function previewEnvUpdatedByHTML(env,runId){
 }
 // publicAccess (the list's public flag): the URL opens directly, so a ready
 // environment shows it as a link with a copy button.
-function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false){
+// opts.facts adds detail cells (HTML) after the built-in ones; opts.canDestroy
+// false hides the destroy button (the global list knows the caller's rights).
+function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false,opts={}){
   const id=escapeHTML(env.id);
   const sha=env.sha?`<code title="${escapeHTML(env.sha)}">${escapeHTML(env.sha.slice(0,8))}</code>`:'—';
   const live=env.status!=='destroyed'&&env.status!=='destroying';
@@ -51,10 +56,10 @@ function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false){
     :`<span class="muted">${escapeHTML(previewEnvT('仅项目成员可见','Visible to project members'))}</span>`;
   const actions=[
     env.status==='ready'&&env.adminPassword?`<button type="button" class="button primary small" data-preview-env-open="${id}">${escapeHTML(previewEnvT('打开预览','Open preview'))}</button>`:'',
-    previewEnvDestroyLabel(env)?`<button type="button" class="button danger-outline small" data-preview-env-destroy="${id}">${escapeHTML(previewEnvDestroyLabel(env))}</button>`:''
+    opts.canDestroy!==false&&previewEnvDestroyLabel(env)?`<button type="button" class="button danger-outline small" data-preview-env-destroy="${id}">${escapeHTML(previewEnvDestroyLabel(env))}</button>`:''
   ].join('');
   const error=env.lastError?`<p class="preview-env-error">${escapeHTML(env.lastError)}</p>`:'';
-  return `<article class="preview-env-card" data-preview-env="${id}"><header><b>${escapeHTML(previewEnvRepoName(env))}</b>${previewEnvBadgeHTML(env.status)}</header><div class="detail-grid"><div class="detail-fact"><span>${escapeHTML(previewEnvT('提交','Commit'))}</span><b>${sha}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('分支','Branch'))}</span><b>${escapeHTML(env.branch||'—')}</b></div><div class="detail-fact"><span>URL</span><b>${url}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('管理员账号','Admin account'))}</span><b>${password}</b></div></div>${previewEnvUpdatedByHTML(env,runId)}${error}${actions?`<div class="preview-env-actions">${actions}</div>`:''}</article>`;
+  return `<article class="preview-env-card" data-preview-env="${id}"><header><b>${escapeHTML(previewEnvRepoName(env))}</b>${previewEnvBadgeHTML(env.status)}</header><div class="detail-grid"><div class="detail-fact"><span>${escapeHTML(previewEnvT('提交','Commit'))}</span><b>${sha}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('分支','Branch'))}</span><b>${escapeHTML(env.branch||'—')}</b></div><div class="detail-fact"><span>URL</span><b>${url}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('管理员账号','Admin account'))}</span><b>${password}</b></div>${opts.facts||''}</div>${previewEnvUpdatedByHTML(env,runId)}${error}${actions?`<div class="preview-env-actions">${actions}</div>`:''}</article>`;
 }
 // list: undefined while loading, {error} on failure, or the API payload.
 // runId marks the run page, where redeployed environments are labelled.
@@ -106,4 +111,86 @@ function bindPreviewEnvCards(host,reload){
   host.querySelectorAll('[data-preview-env-copy-url]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopyUrl,previewEnvT('预览链接已复制','Preview link copied')));
   host.querySelectorAll('[data-preview-env-destroy]').forEach(b=>b.onclick=()=>destroyPreviewEnv(b.dataset.previewEnvDestroy,reload));
   host.querySelectorAll('[data-preview-env-refresh]').forEach(b=>b.onclick=()=>reload?.());
+}
+
+// Global list on the 执行机器 page (GET /api/preview-envs): every live
+// environment the caller may read, with what deployed it and the rule that
+// will tear it down.
+const PREVIEW_ENV_RETENTION={
+  conversation:['对话存在期间保留','Kept while the conversation exists','success'],
+  conversation_ttl:['对话存在且未超期','Kept while the conversation exists, until it expires','info'],
+  requirement:['需求结束或 MR 合并后回收','Removed when the requirement ends or its MRs merge','info'],
+  manual:['仅手动销毁','Manual teardown only','warn']
+};
+function previewEnvDateText(value){
+  const d=new Date(value||'');
+  if(Number.isNaN(d.getTime()))return '';
+  const p=n=>String(n).padStart(2,'0');
+  return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+// item gives the context the rule alone does not say: a conversation that is
+// already gone (the next sweep removes the environment), or a requirement
+// environment kept by its conversation (the requirement's rule applies again
+// once the conversation is archived).
+function previewEnvRetentionHTML(retention,item={}){
+  const [zh,en,tone]=PREVIEW_ENV_RETENTION[retention?.rule]||[retention?.rule||'—',retention?.rule||'—','muted'];
+  const expires=retention?.rule==='conversation_ttl'&&previewEnvDateText(retention.expiresAt);
+  const conversationRule=retention?.rule==='conversation'||retention?.rule==='conversation_ttl';
+  const text=item.source==='conversation'&&conversationRule&&!item.conversationLive
+    ?previewEnvT('对话已归档或删除，下一轮清理时回收','The conversation is archived or deleted; the next sweep removes it')
+    :expires?previewEnvT(`${expires} 无新部署即回收`,`removed at ${expires} without a new deploy`)
+    :item.source==='issue'&&retention?.rule==='conversation'?previewEnvT('对话归档后按需求规则回收','After the conversation is archived, the requirement rule applies')
+    :'';
+  const note=text?` <span class="muted">${escapeHTML(text)}</span>`:'';
+  return `<span class="hui-badge" data-size="sm" data-tone="${tone}"><span class="hui-badge-label">${escapeHTML(previewEnvT(zh,en))}</span></span>${note}`;
+}
+// The source cell: a button that opens the requirement, run or conversation;
+// a conversation the caller may not open (no title) is plain text.
+function previewEnvSourceHTML(item){
+  const button=(kind,id,label)=>`<button type="button" class="button ghost small" data-preview-env-source="${kind}" data-preview-env-source-id="${escapeHTML(id)}" data-preview-env-project="${escapeHTML(item.projectId||'')}">${escapeHTML(label)}</button>`;
+  if(item.source==='issue')return button('issue',item.issueId,previewEnvT('需求：','Requirement: ')+(item.issueTitle||item.issueId));
+  if(item.source==='conversation'){
+    const owner=item.conversationOwner?previewEnvT(`（${item.conversationOwner}）`,` (${item.conversationOwner})`):'';
+    if(item.conversationTitle)return button('conversation',item.conversationId,previewEnvT('对话：','Conversation: ')+item.conversationTitle)+escapeHTML(owner);
+    return escapeHTML(previewEnvT('对话','Conversation')+owner);
+  }
+  return item.lastRunId?button('run',item.lastRunId,previewEnvT('运行 ','Run ')+item.lastRunId):'—';
+}
+function previewEnvOverviewFactsHTML(item){
+  const fact=(label,value)=>`<div class="detail-fact"><span>${escapeHTML(label)}</span><b>${value}</b></div>`;
+  return fact(previewEnvT('来源','Source'),previewEnvSourceHTML(item))
+    +fact(previewEnvT('项目','Project'),escapeHTML(item.projectName||item.projectId||'—'))
+    +fact(previewEnvT('回收规则','Removal'),previewEnvRetentionHTML(item.retention,item))
+    +fact(previewEnvT('最近部署','Last deploy'),escapeHTML(previewEnvDateText(item.deployedAt)||'—'));
+}
+// The conversation rule of this deployment, shown above the list.
+function previewEnvTTLText(seconds){
+  if(seconds===0)return previewEnvT('对话预览：对话不删除、不归档就一直保留。','Conversation previews: kept until the conversation is deleted or archived.');
+  const hours=Math.round((seconds||0)/3600);
+  return previewEnvT(`对话预览：最后一次部署 ${hours} 小时后回收，删除或归档对话时立即回收。`,`Conversation previews: removed ${hours} hours after the last deploy, or at once when the conversation is deleted or archived.`);
+}
+// list: undefined while loading, {error} on failure, or the API payload.
+// rule filters by retention rule; empty shows all.
+function previewEnvOverviewHTML(list,rule=''){
+  if(!list||list.error)return previewEnvCardsHTML(list);
+  const items=(list.items||[]).filter(item=>!rule||item.retention?.rule===rule);
+  if(!items.length){
+    const hint=rule?previewEnvT('没有符合这条回收规则的环境。','No environment matches this removal rule.'):(list.enabled===false&&list.reason?list.reason:previewEnvT('LOOP 或对话部署预览后，环境会出现在这里。','Environments appear here once a LOOP or a conversation deploys a preview.'));
+    return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('没有运行中的预览环境','No live preview environments'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
+  }
+  return `<div class="preview-env-list">${items.map(item=>previewEnvCardHTML(item,list.adminUser||'preview','',!!list.public,{facts:previewEnvOverviewFactsHTML(item),canDestroy:item.canDestroy})).join('')}</div>`;
+}
+async function fetchPreviewEnvOverview(){
+  try{return await api('/api/preview-envs',{silent:true})}
+  catch(err){return {error:String(err?.message||err)}}
+}
+function openPreviewEnvSource(kind,id,projectId){
+  if(kind==='issue')openIssueDetail(id);
+  else if(kind==='run')openRunFromId(id,{forceRuns:true});
+  else if(kind==='conversation')openChatSessionInWorkbench(id,projectId);
+}
+function bindPreviewEnvOverview(host,reload){
+  if(!host)return;
+  bindPreviewEnvCards(host,reload);
+  host.querySelectorAll('[data-preview-env-source]').forEach(b=>b.onclick=()=>openPreviewEnvSource(b.dataset.previewEnvSource,b.dataset.previewEnvSourceId,b.dataset.previewEnvProject));
 }

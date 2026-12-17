@@ -81,13 +81,15 @@ async function refreshRunners(silent){
   if(state.runnerProjectId!==projectId)renderRunnersView();
   void ensureRunnerBindCode(silent);
   try{
-    const [runners,def,previewHost]=await Promise.all([
+    const [runners,def,previewHost,previewEnvs]=await Promise.all([
       api('/api/runners'+(query||'?mine=1'),{silent:true}),
       api('/api/runners/default'+query,{silent:true}),
-      api('/api/preview-host',{silent:true}).catch(()=>null)
+      api('/api/preview-host',{silent:true}).catch(()=>null),
+      fetchPreviewEnvOverview()
     ]);
     if(request!==runnerRefreshRequest||projectId!==(currentProject()?.id||''))return;
     state.previewHost=previewHost||null;
+    state.previewEnvOverview=previewEnvs;
     state.runners=await runnerListWithPreviewHosts(runners||[],state.previewHost);
     state.runnerProjectId=projectId;
     state.defaultRunnerId=def?.runnerId||'';
@@ -584,6 +586,8 @@ function renderRunnersView(){
   list.querySelectorAll('[data-preview-rotate]').forEach(btn=>btn.onclick=()=>rotatePreviewHostSecret(btn.dataset.previewRotate));
   list.querySelectorAll('[data-preview-public]').forEach(input=>input.onchange=()=>setPreviewHostPublic(input.dataset.previewPublic,input));
   list.querySelectorAll('[data-preview-egress]').forEach(input=>input.onchange=()=>setPreviewHostEgress(input.dataset.previewEgress,input));
+  list.querySelectorAll('[data-preview-envs-jump]').forEach(btn=>btn.onclick=()=>$('#previewEnvSection')?.scrollIntoView({behavior:'smooth',block:'start'}));
+  renderPreviewEnvSection();
   list.querySelectorAll('[data-preview-base-url]').forEach(input=>{
     input.onchange=()=>{const value=input.value.trim();if(value&&value!==state.previewHost?.baseUrl)setPreviewHost(input.dataset.previewBaseUrl,value)};
     input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur()}};
@@ -770,6 +774,32 @@ function runnerPreviewEdgeLabel(report){
   const verify=report.verify==='listening'?'校验已启用':report.verify==='waiting'?'校验等待设为预览主机':'校验未启动';
   return `${report.caddyRunning?'Caddy 运行中':'Caddy 未运行'} · ${verify}`;
 }
+// The global「预览环境」section under the machine list: every live
+// environment the caller may read (all of them for platform admins). Shown
+// once a preview host is chosen or any environment is listed.
+function renderPreviewEnvSection(){
+  const section=$('#previewEnvSection'),host=$('#previewEnvOverview');
+  if(!section||!host)return;
+  const list=state.previewEnvOverview;
+  const items=list?.items||[];
+  section.hidden=!(state.previewHost?.runnerId||items.length);
+  if(section.hidden)return;
+  const filter=$('#previewEnvRuleFilter'),rule=filter?.value||'';
+  const count=$('#previewEnvCount');
+  if(count){
+    const shown=rule?items.filter(item=>item.retention?.rule===rule).length:items.length;
+    count.textContent=rule?`${shown} / ${items.length}`:String(items.length);
+  }
+  const note=$('#previewEnvTTLNote');
+  if(note){
+    const ttl=list&&!list.error?list.conversationTtlSeconds:undefined;
+    note.textContent=typeof ttl==='number'?previewEnvTTLText(ttl):'';
+    note.hidden=!note.textContent;
+  }
+  if(filter)filter.onchange=()=>renderPreviewEnvSection();
+  host.innerHTML=previewEnvOverviewHTML(list,rule);
+  bindPreviewEnvOverview(host,()=>refreshRunners(true));
+}
 function runnerPreviewHostHTML(r){
   const host=state.previewHost;
   if(!host)return '';
@@ -788,8 +818,8 @@ function runnerPreviewHostHTML(r){
   const url=isHost&&manage
     ?`<input class="runner-preview-url" type="text" value="${escapeHTML(base)}" data-preview-base-url="${id}" aria-label="预览访问地址模板" title="{id} 会替换为预览环境 ID；修改后回车保存" spellcheck="false">`
     :`<code class="runner-preview-url" title="预览访问地址模板">${escapeHTML(base||'—')}</code>`;
-  const actions=!manage?'':isHost
-    ?`<button class="button ghost small runner-text-button" type="button" data-preview-rotate="${id}">轮换密钥</button><button class="button ghost small runner-text-button" type="button" data-preview-clear="${id}">取消预览主机</button>`
+  const actions=!manage?(isHost?runnerPreviewEnvsJumpHTML():''):isHost
+    ?`${runnerPreviewEnvsJumpHTML()}<button class="button ghost small runner-text-button" type="button" data-preview-rotate="${id}">轮换密钥</button><button class="button ghost small runner-text-button" type="button" data-preview-clear="${id}">取消预览主机</button>`
     :`<button class="button hui-btn-soft small" type="button" ${blocker||report?.secretSource==='explicit'?`disabled title="${escapeHTML(blocker||'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不能设为预览主机')}"`:''} data-preview-set="${id}">设为预览主机</button>`;
   return `<div class="runner-preview-host${isHost?' is-host':''}">
     <div class="runner-preview-host-head"><b>${isHost?'预览主机':'可作预览主机'}</b><span class="runner-preview-edge${healthy?' ok':''}">${escapeHTML(runnerPreviewEdgeLabel(report))}</span></div>
@@ -798,6 +828,11 @@ function runnerPreviewHostHTML(r){
     ${isHost?runnerPreviewEgressHTML(host,id):''}
     ${notes.map(n=>`<p class="runner-preview-note">${escapeHTML(n)}</p>`).join('')}
   </div>`;
+}
+// "N 个环境" on the current host's card scrolls to the global list.
+function runnerPreviewEnvsJumpHTML(){
+  const n=(state.previewEnvOverview?.items||[]).length;
+  return `<button class="button ghost small runner-text-button" type="button" data-preview-envs-jump>${escapeHTML(lfT(`${n} 个预览环境`,`${n} preview ${n===1?'environment':'environments'}`))}</button>`;
 }
 // The public access switch of the current host: a checkbox for admins who may
 // change it, a plain line for everyone else.

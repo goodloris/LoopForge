@@ -10752,3 +10752,12 @@ Object.assign(window.LF_I18N_EN, {
   "使用 kiro-cli login 的订阅登录，无需 API Key。": "Uses your kiro-cli login subscription; no API key needed.",
   "只同步 GitLab": "Sync GitLab only"
 });
+
+Object.assign(window.LF_I18N_EN, {
+  "全部回收规则": "All removal rules",
+  "仅手动销毁": "Manual teardown only",
+  "对话存在期间保留": "Kept while the conversation exists",
+  "对话存在且未超期": "Kept while the conversation exists, until it expires",
+  "需求结束或 MR 合并后回收": "Removed when the requirement ends or its MRs merge",
+  "按回收规则筛选": "Filter by removal rule"
+});

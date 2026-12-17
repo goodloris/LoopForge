@@ -714,7 +714,9 @@ func (e *Engine) teardownPreviewEnvironment(ctx context.Context, env domain.Prev
 // run is still active, since a rerun of a reopened requirement can still
 // carry the old MR state. Environments of a conversation without a
 // requirement follow conversationPreviewDue; other environments without a
-// requirement are only destroyed by hand. A failed lookup skips the
+// requirement are only destroyed by hand. With a zero conversation TTL a
+// requirement environment is also kept while the conversation that last
+// deployed it exists and is not archived. A failed lookup skips the
 // environment this round.
 func (e *Engine) previewTeardownDue(env domain.PreviewEnvironment) bool {
 	if env.Status == domain.PreviewEnvDestroyed {
@@ -722,6 +724,9 @@ func (e *Engine) previewTeardownDue(env domain.PreviewEnvironment) bool {
 	}
 	if env.IssueID == "" {
 		return env.ConversationID != "" && e.conversationPreviewDue(env, time.Now())
+	}
+	if e.conversationKeepsPreview(env) {
+		return false
 	}
 	exists, err := e.repo.IssueExists(env.IssueID)
 	if err != nil {

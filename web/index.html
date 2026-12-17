@@ -882,6 +882,21 @@
 
       <div class="runner-list-heading"><h2>可用机器</h2><span class="runner-count" id="runnerCount">0</span></div>
       <div id="runnersList" class="runner-grid"></div>
+
+      <div id="previewEnvSection" class="runner-preview-envs" hidden>
+        <div class="runner-list-heading">
+          <h2>预览环境</h2><span class="runner-count" id="previewEnvCount">0</span>
+          <select id="previewEnvRuleFilter" class="input small runner-preview-envs-filter" aria-label="按回收规则筛选">
+            <option value="">全部回收规则</option>
+            <option value="manual">仅手动销毁</option>
+            <option value="conversation">对话存在期间保留</option>
+            <option value="conversation_ttl">对话存在且未超期</option>
+            <option value="requirement">需求结束或 MR 合并后回收</option>
+          </select>
+        </div>
+        <p id="previewEnvTTLNote" class="runner-preview-envs-note muted" data-i18n-data></p>
+        <div id="previewEnvOverview" data-i18n-data></div>
+      </div>
     </section>
 
     <!-- 开放与平台：访问密钥 -->
