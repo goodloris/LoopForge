@@ -31,7 +31,6 @@ const (
 	defaultPreviewCaddy        = "lf-caddy"
 	defaultPreviewAuthUpstream = "host.docker.internal:9001"
 	previewWaitTimeoutSeconds  = "600"
-	previewLogsTail            = "80"
 	previewLogsLimit           = 6000
 	previewOutputLimit         = 4000
 )
@@ -147,8 +146,9 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	base := d.previewDir(envID)
 	statePath := filepath.Join(base, "state.json")
 	var state previewState
+	stateFound := false
 	if raw, err := os.ReadFile(statePath); err == nil {
-		_ = json.Unmarshal(raw, &state)
+		stateFound = json.Unmarshal(raw, &state) == nil
 	}
 	if previewDeployUnchanged(state, spec) {
 		if _, err := os.Stat(d.previewRoutePath(envID)); err == nil {
@@ -156,12 +156,24 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 		}
 	}
 	anonymous := state.AnonymousVolumes
-	failed := func(sha, logs string, err error) (domain.RunnerPreviewResult, error) {
-		writePreviewState(statePath, previewState{Status: domain.PreviewEnvFailed, SHA: sha, Host: spec.Host, AnonymousVolumes: anonymous})
+	// deployedEgress is the switch the containers were last started with:
+	// the recorded one until this deploy runs `up`, then the requested one.
+	// A failed state keeps it, so the next deploy still sees a change.
+	deployedEgress := state.AllowEgress
+	// The error reads: reason, container status and logs, then trailer
+	// (the shortened compose output, mostly build log).
+	failedWith := func(sha, logs string, err error, trailer string) (domain.RunnerPreviewResult, error) {
+		writePreviewState(statePath, previewState{Status: domain.PreviewEnvFailed, SHA: sha, Host: spec.Host, AllowEgress: deployedEgress, AnonymousVolumes: anonymous})
 		if logs != "" {
-			err = fmt.Errorf("%w\n--- docker compose logs --tail %s ---\n%s", err, previewLogsTail, logs)
+			err = fmt.Errorf("%w\n%s", err, logs)
+		}
+		if trailer != "" {
+			err = fmt.Errorf("%w\n%s", err, trailer)
 		}
 		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed, SHA: sha, Seconds: int(time.Since(started).Seconds()), LogsTail: logs}, err
+	}
+	failed := func(sha, logs string, err error) (domain.RunnerPreviewResult, error) {
+		return failedWith(sha, logs, err, "")
 	}
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		return failed(spec.SHA, "", err)
@@ -221,8 +233,16 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if err := d.ensurePreviewEdge(ctx, envID); err != nil {
 		return failed(sha, "", err)
 	}
-	upOut, upErr := previewDocker(ctx, env, "compose", "-p", project, "-f", composeFile, "-f", overrideFile,
-		"up", "-d", "--build", "--remove-orphans", "--wait", "--wait-timeout", previewWaitTimeoutSeconds)
+	networks, err := previewProjectNetworks(ctx, project)
+	if err != nil {
+		log.Printf("preview %s: list networks: %v", envID, err)
+	}
+	recreate := previewNeedsRecreate(stateFound, previewState{AllowEgress: deployedEgress}, spec.AllowEgress, networks)
+	if recreate {
+		log.Printf("preview %s: network configuration changed (egress %v), recreating containers", envID, spec.AllowEgress)
+	}
+	deployedEgress = spec.AllowEgress
+	upOut, upErr := previewDocker(ctx, env, previewUpArgs(project, composeFile, overrideFile, recreate)...)
 	// Record image-VOLUME volumes now, while the containers exist, even
 	// when up failed: a teardown after a crash still finds them.
 	if found, err := previewAnonymousVolumes(ctx, project); err != nil {
@@ -230,10 +250,9 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	} else {
 		anonymous = mergePreviewNames(anonymous, found)
 	}
-	logs, _ := previewDocker(ctx, env, "compose", "-p", project, "logs", "--no-color", "--tail", previewLogsTail)
-	logs = tailString(strings.TrimSpace(logs), previewLogsLimit)
+	logs := previewContainerReport(ctx, project, previewLogsLimit)
 	if upErr != nil {
-		return failed(sha, logs, fmt.Errorf("docker compose up: %v\n%s", upErr, tailString(upOut, previewOutputLimit)))
+		return failedWith(sha, logs, previewUpError(upErr, upOut), previewUpTail(upOut))
 	}
 	if err := d.writePreviewRoute(ctx, spec.Host, envID, target.Port); err != nil {
 		return failed(sha, logs, err)
