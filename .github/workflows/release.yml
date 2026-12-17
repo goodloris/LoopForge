@@ -10,20 +10,42 @@ on:
         description: "Existing platform release tag to publish (for example v0.3.0)"
         required: true
         type: string
+      rebuild_browser:
+        description: "Rebuild the browser sidecar even when its inputs match an earlier release"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   actions: read
   contents: write
   packages: write
 
+env:
+  # Build arguments of the browser sidecar; also part of its reuse key.
+  BROWSER_BUILD_ARGS: NPM_REGISTRY=https://registry.npmjs.org
+  BROWSER_PLATFORMS: linux/amd64,linux/arm64
+
 concurrency:
   group: release-${{ inputs.source_ref || github.ref_name }}
   cancel-in-progress: false
 
+# verify runs the cheap checks first. The image builds start right after it,
+# in parallel with wait-ci, and push by digest only: nothing gets a tag until
+# publish, which needs the platform CI to have passed on the tagged commit.
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      image: ${{ steps.release.outputs.image }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+      commit: ${{ steps.release.outputs.commit }}
+      build_date: ${{ steps.release.outputs.build_date }}
+      tags: ${{ steps.metadata.outputs.tags }}
+      labels: ${{ steps.metadata.outputs.labels }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -50,20 +72,58 @@ jobs:
             echo "Release tag ${TAG} is not on main" >&2
             exit 1
           fi
-          ci="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow platform.yml --commit "${tag_commit}" \
-            --json event,conclusion --jq '[.[] | select(.event == "push")][0].conclusion // ""')"
-          if [[ "${ci}" != "success" ]]; then
-            echo "The platform workflow has not succeeded on ${tag_commit} (status: ${ci:-not run})" >&2
-            exit 1
-          fi
           version="${TAG#v}"
           if [[ "$(grep -cF "/loopforge:${version}}" compose.yaml)" != 2 ]]; then
-            echo "compose.yaml must pin loopforge:${version} (platform image and AGENTFLOW_ISOLATED_IMAGE) before tagging ${TAG}" >&2
+            echo "compose.yaml must pin loopforge:${version} (platform image and AGENTFLOW_ISOLATED_IMAGE) before tagging ${TAG}; run scripts/prepare-release.sh ${version}" >&2
             exit 1
+          fi
+          version_re="${version//./\\.}"
+          if [[ "$(grep -cE "\(currently \`ghcr\.io/[^/\`]+/loopforge:${version_re}\`\)" docs/deployment.md)" != 1 ]]; then
+            echo "docs/deployment.md must say the pin is currently ghcr.io/<owner>/loopforge:${version} before tagging ${TAG}; run scripts/prepare-release.sh ${version}" >&2
+            exit 1
+          fi
+          # An existing Release keeps its body: a rerun only republishes the
+          # images, so older tags without a notes file can still be rebuilt.
+          release_exists=false
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            release_exists=true
+            echo "Release ${TAG} already exists; its body is left unchanged"
+          else
+            notes="docs/releases/${TAG}.md"
+            if [[ ! -s "${notes}" ]]; then
+              echo "${notes} is missing or empty. The release PR adds the GitHub Release body there (scripts/prepare-release.sh ${version} writes a skeleton)." >&2
+              exit 1
+            fi
+            if grep -q TODO "${notes}"; then
+              echo "${notes} still contains TODO placeholders:" >&2
+              grep -n TODO "${notes}" >&2
+              exit 1
+            fi
+            section="$(awk -v heading="## ${version} — " 'index($0, heading) == 1 { on = 1; print; next } on && /^## / { exit } on { print }' CHANGELOG.md)"
+            if [[ -z "${section}" ]]; then
+              echo "CHANGELOG.md has no '## ${version} — …' section" >&2
+              exit 1
+            fi
+            if grep -q TODO <<< "${section}"; then
+              echo "The CHANGELOG.md section for ${version} still contains TODO placeholders:" >&2
+              grep TODO <<< "${section}" >&2
+              exit 1
+            fi
           fi
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           prerelease=false
           [[ "${version}" == *-* ]] && prerelease=true
+          # Republishing an older tag must not move latest or X.Y back to it.
+          minor_version="$(cut -d. -f1,2 <<< "${version}")"
+          stable_tags="$(git tag -l 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+          newest="$(sort -V <<< "${stable_tags}" | tail -n 1)"
+          newest_minor="$(grep -F "v${minor_version}." <<< "${stable_tags}" | sort -V | tail -n 1 || true)"
+          latest=false
+          [[ "${prerelease}" == false && "${TAG}" == "${newest}" ]] && latest=true
+          minor=false
+          [[ "${prerelease}" == false && "${TAG}" == "${newest_minor}" ]] && minor=true
+          [[ "${latest}" == true ]] || echo "Not the newest stable tag (${newest:-none}); latest is left alone"
+          [[ "${minor}" == true ]] || echo "Not the newest ${minor_version}.x tag (${newest_minor:-none}); ${minor_version} is left alone"
           {
             echo "tag=${TAG}"
             echo "version=${version}"
@@ -72,13 +132,96 @@ jobs:
             echo "prerelease=${prerelease}"
             echo "commit=${tag_commit}"
             echo "build_date=$(date -u +%F)"
+            echo "release_exists=${release_exists}"
+            echo "latest=${latest}"
+            echo "minor=${minor}"
           } >> "$GITHUB_OUTPUT"
 
-      # arm64 lets Apple silicon and arm servers pull the image; only the final
-      # stage runs under emulation, the Go and chatbot builds cross-compile.
-      - uses: docker/setup-qemu-action@v4
+      # Computed once so both architectures carry the same labels, including
+      # org.opencontainers.image.created. The revision is the tag commit, also
+      # when a workflow_dispatch republishes an older tag.
+      - uses: docker/metadata-action@v5
+        id: metadata
         with:
-          platforms: arm64
+          images: ${{ steps.release.outputs.image }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}},value=${{ steps.release.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.release.outputs.tag }},enable=${{ steps.release.outputs.minor == 'true' }}
+            type=raw,value=sha-${{ steps.release.outputs.sha }}
+            type=raw,value=latest,enable=${{ steps.release.outputs.latest == 'true' }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.release.outputs.commit }}
+
+  wait-ci:
+    needs: verify
+    runs-on: ubuntu-latest
+    # The wait below gives up after 40 minutes; this only bounds a stuck job.
+    timeout-minutes: 45
+    steps:
+      - name: Wait for the platform workflow on the tagged commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          deadline=$((SECONDS + 40 * 60))
+          while :; do
+            run=""
+            if ! run="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow platform.yml --commit "${COMMIT}" --limit 20 \
+              --json databaseId,event,status,conclusion,createdAt \
+              --jq '[.[] | select(.event == "push")] | sort_by(.createdAt) | last // empty | "\(.databaseId) \(.status) \(.conclusion)"')"; then
+              echo "::warning::Could not list platform runs; retrying"
+              run=""
+            fi
+            read -r id status conclusion <<< "${run}" || true
+            url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${id:-}"
+            case "${status:-}" in
+              "")
+                echo "No platform push run for ${COMMIT} yet"
+                ;;
+              completed)
+                if [[ "${conclusion}" == success ]]; then
+                  echo "The platform workflow passed on ${COMMIT}: ${url}"
+                  exit 0
+                fi
+                echo "The platform workflow did not succeed on ${COMMIT} (conclusion: ${conclusion:-none}): ${url}" >&2
+                echo "Rerun it, then publish again with workflow_dispatch (source_ref=${TAG})." >&2
+                exit 1
+                ;;
+              *)
+                echo "The platform workflow on ${COMMIT} is ${status}: ${url}"
+                ;;
+            esac
+            if (( SECONDS >= deadline )); then
+              echo "The platform workflow has not succeeded on ${COMMIT} within 40 minutes (status: ${status:-not run})" >&2
+              exit 1
+            fi
+            sleep 30
+          done
+
+  # Each architecture builds natively (arm64 on GitHub's arm runner), so the
+  # final stage no longer runs under QEMU. The GitHub Actions cache is scoped
+  # to the ref and a tag run cannot read what an earlier tag wrote, so the
+  # layer cache lives in the registry, one tag per architecture.
+  build:
+    name: build (${{ matrix.arch }})
+    needs: verify
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
 
       - uses: docker/setup-buildx-action@v4
 
@@ -88,49 +231,178 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/metadata-action@v5
-        id: metadata
-        with:
-          images: ${{ steps.release.outputs.image }}
-          flavor: latest=false
-          tags: |
-            type=semver,pattern={{version}},value=${{ steps.release.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ steps.release.outputs.tag }}
-            type=raw,value=sha-${{ steps.release.outputs.sha }}
-            type=raw,value=latest,enable=${{ steps.release.outputs.prerelease == 'false' }}
-
-      - name: Publish the browser sidecar
-        uses: docker/build-push-action@v7
-        id: browser
-        with:
-          context: internal/runtime/browser_assets
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.release.outputs.image }}:browser-${{ steps.release.outputs.version }}
-          build-args: NPM_REGISTRY=https://registry.npmjs.org
-          cache-from: type=gha,scope=browser-release
-          cache-to: type=gha,scope=browser-release,mode=max
-
       - uses: docker/build-push-action@v7
         id: push
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
+          platforms: linux/${{ matrix.arch }}
           build-args: |
-            LOOPFORGE_COMMIT=${{ steps.release.outputs.commit }}
-            LOOPFORGE_RELEASE_VERSION=${{ steps.release.outputs.tag }}
-            LOOPFORGE_BUILD_DATE=${{ steps.release.outputs.build_date }}
-            LOOPFORGE_BROWSER_RELEASE_IMAGE=${{ steps.release.outputs.image }}:browser-${{ steps.release.outputs.version }}
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            LOOPFORGE_COMMIT=${{ needs.verify.outputs.commit }}
+            LOOPFORGE_RELEASE_VERSION=${{ needs.verify.outputs.tag }}
+            LOOPFORGE_BUILD_DATE=${{ needs.verify.outputs.build_date }}
+            LOOPFORGE_BROWSER_RELEASE_IMAGE=${{ needs.verify.outputs.image }}:browser-${{ needs.verify.outputs.version }}
+          labels: ${{ needs.verify.outputs.labels }}
+          outputs: type=image,name=${{ needs.verify.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=registry,ref=${{ needs.verify.outputs.image }}:buildcache-${{ matrix.arch }}
+          cache-to: type=registry,ref=${{ needs.verify.outputs.image }}:buildcache-${{ matrix.arch }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
+
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          [[ "${DIGEST}" == sha256:* ]] || { echo "build-push-action returned no digest" >&2; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/digest"
+          printf '%s\n' "${DIGEST}" > "${RUNNER_TEMP}/digest/${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digest/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # The sidecar is reused when its build context, its base image digest and its
+  # build arguments match an earlier release (tag browser-inputs-<key>).
+  browser:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.reuse.outputs.digest || steps.build.outputs.digest }}
+      key: ${{ steps.reuse.outputs.key }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Look for a sidecar built from the same inputs
+        id: reuse
+        shell: bash
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+          REBUILD: ${{ inputs.rebuild_browser && 'true' || 'false' }}
+        run: |
+          context=internal/runtime/browser_assets
+          tree="$(git rev-parse "HEAD:${context}")"
+          base="$(awk 'toupper($1) == "FROM" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { print $i; exit } }' "${context}/Dockerfile")"
+          base_digest="$(docker buildx imagetools inspect "${base}" --format '{{json .Manifest}}' | jq -r .digest)"
+          [[ "${base_digest}" == sha256:* ]] || { echo "Cannot resolve ${base}" >&2; exit 1; }
+          key="$(printf '%s\n' "${tree}" "${base}@${base_digest}" "${BROWSER_BUILD_ARGS}" "${BROWSER_PLATFORMS}" | sha256sum | cut -c1-16)"
+          echo "Sidecar inputs: tree ${tree}, base ${base}@${base_digest}, key ${key}"
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
+          if [[ "${REBUILD}" == true ]]; then
+            echo "rebuild_browser is set; building the sidecar"
+            exit 0
+          fi
+          if digest="$(docker buildx imagetools inspect "${IMAGE}:browser-inputs-${key}" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest)" \
+            && [[ "${digest}" == sha256:* ]]; then
+            echo "Reusing ${IMAGE}@${digest} (browser-inputs-${key})"
+            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          else
+            echo "No sidecar for these inputs yet; building it"
+          fi
+
+      - if: steps.reuse.outputs.digest == ''
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Build the browser sidecar
+        if: steps.reuse.outputs.digest == ''
+        uses: docker/build-push-action@v7
+        id: build
+        with:
+          context: internal/runtime/browser_assets
+          platforms: ${{ env.BROWSER_PLATFORMS }}
+          build-args: ${{ env.BROWSER_BUILD_ARGS }}
+          outputs: type=image,name=${{ needs.verify.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+
+  publish:
+    needs: [verify, wait-ci, build, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Check the checkout
+        env:
+          COMMIT: ${{ needs.verify.outputs.commit }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "${COMMIT}" ]]; then
+            echo "The tag moved after verification (now $(git rev-parse HEAD), verified ${COMMIT})" >&2
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      # The platform image is assembled under sha-<commit> first; the version,
+      # minor and latest tags follow only once that digest passed the smoke test.
+      - name: Assemble the platform image
+        id: push
+        shell: bash
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
+        run: |
+          sources=()
+          for arch in amd64 arm64; do
+            digest="$(cat "${RUNNER_TEMP}/digests/${arch}")"
+            [[ "${digest}" == sha256:* ]] || { echo "No ${arch} digest" >&2; exit 1; }
+            sources+=("${IMAGE}@${digest}")
+          done
+          docker buildx imagetools create -t "${IMAGE}:sha-${COMMIT}" "${sources[@]}"
+          digest="$(docker buildx imagetools inspect "${IMAGE}:sha-${COMMIT}" --format '{{json .Manifest}}' | jq -r .digest)"
+          platforms="$(docker buildx imagetools inspect "${IMAGE}@${digest}" --raw \
+            | jq -r '[.manifests[].platform | select(.os == "linux") | .architecture] | sort | join(",")')"
+          if [[ "${platforms}" != amd64,arm64 ]]; then
+            echo "${IMAGE}@${digest} has platforms '${platforms}', expected amd64,arm64" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Tag the browser sidecar
+        id: browser
+        shell: bash
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          DIGEST: ${{ needs.browser.outputs.digest }}
+        run: |
+          [[ "${DIGEST}" == sha256:* ]] || { echo "The browser job returned no digest" >&2; exit 1; }
+          docker buildx imagetools create -t "${IMAGE}:browser-${VERSION}" "${IMAGE}@${DIGEST}"
+          tagged="$(docker buildx imagetools inspect "${IMAGE}:browser-${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)"
+          if [[ "${tagged}" != "${DIGEST}" ]]; then
+            echo "browser-${VERSION} points at ${tagged}, expected ${DIGEST}" >&2
+            exit 1
+          fi
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
       - name: Smoke-test the published image by digest
         env:
-          LOOPFORGE_IMAGE: ${{ steps.release.outputs.image }}@${{ steps.push.outputs.digest }}
-          BROWSER_IMAGE: ${{ steps.release.outputs.image }}@${{ steps.browser.outputs.digest }}
+          LOOPFORGE_IMAGE: ${{ needs.verify.outputs.image }}@${{ steps.push.outputs.digest }}
+          BROWSER_IMAGE: ${{ needs.verify.outputs.image }}@${{ steps.browser.outputs.digest }}
         run: |
           ./start.sh -d
           curl -fsS http://127.0.0.1:8090/api/health
@@ -139,53 +411,81 @@ jobs:
       - if: failure()
         run: docker compose logs platform | tail -200
 
-      - name: Create or update GitHub Release
+      - name: Tag the platform image
+        shell: bash
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ needs.verify.outputs.tags }}
+        run: |
+          args=()
+          while read -r tag; do
+            [[ -z "${tag}" ]] && continue
+            [[ "${tag}" == "${IMAGE}:"* ]] || { echo "Unexpected tag ${tag}" >&2; exit 1; }
+            args+=(-t "${tag}")
+          done <<< "${TAGS}"
+          (( ${#args[@]} > 0 )) || { echo "metadata-action returned no tags" >&2; exit 1; }
+          docker buildx imagetools create "${args[@]}" "${IMAGE}@${DIGEST}"
+          while read -r tag; do
+            [[ -z "${tag}" ]] && continue
+            tagged="$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest}}' | jq -r .digest)"
+            if [[ "${tagged}" != "${DIGEST}" ]]; then
+              echo "${tag} points at ${tagged}, expected the smoke-tested ${DIGEST}" >&2
+              exit 1
+            fi
+            echo "${tag} -> ${DIGEST}"
+          done <<< "${TAGS}"
+
+      # Only a sidecar that passed the smoke test becomes reusable.
+      - name: Mark the browser sidecar reusable
+        shell: bash
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+          DIGEST: ${{ steps.browser.outputs.digest }}
+          KEY: ${{ needs.browser.outputs.key }}
+        run: |
+          [[ -n "${KEY}" ]] || { echo "The browser job returned no key" >&2; exit 1; }
+          docker buildx imagetools create -t "${IMAGE}:browser-inputs-${KEY}" "${IMAGE}@${DIGEST}"
+
+      # The body is docs/releases/<tag>.md from the tagged commit, reviewed in
+      # the release PR, followed by the digests of this run.
+      - name: Create GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag }}
-          VERSION: ${{ steps.release.outputs.version }}
-          IMAGE: ${{ steps.release.outputs.image }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          IMAGE: ${{ needs.verify.outputs.image }}
           DIGEST: ${{ steps.push.outputs.digest }}
           BROWSER_DIGEST: ${{ steps.browser.outputs.digest }}
-          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
-          notes="$(cat <<EOF
-          ## Install
-
-          \`\`\`bash
-          git clone --branch ${TAG} https://github.com/${GITHUB_REPOSITORY}.git
-          cd ${GITHUB_REPOSITORY#*/}
-          ./start.sh
-          \`\`\`
-
-          Platform image: \`${IMAGE}:${VERSION}\` (pinned in \`compose.yaml\`).
-
-          Digest: \`${IMAGE}@${DIGEST}\`.
-
-          Browser sidecar: \`${IMAGE}:browser-${VERSION}\` (\`${IMAGE}@${BROWSER_DIGEST}\`).
-
-          Where \`ghcr.io\` is slow, set \`MIRROR\` to a registry host that replaces it (for example \`MIRROR=ghcr.nju.edu.cn ./start.sh\`). This trusts that host: the download is tagged as the pinned name. Check it with \`docker image inspect --format '{{index .RepoDigests 0}}' ${IMAGE}:${VERSION}\` and compare the digest after \`@\`. For an existing installation, read the [upgrade instructions in CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/CHANGELOG.md) before starting \`${TAG}\`.
-          EOF
-          )"
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            echo "Release ${TAG} already exists; image republished"
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; image republished, body unchanged"
             exit 0
           fi
-          release_args=(--title "Loopool v${VERSION}" --notes "${notes}" --generate-notes --verify-tag)
+          notes="${RUNNER_TEMP}/release-notes.md"
+          # shellcheck disable=SC2016 # Markdown backticks, not command substitution
+          {
+            cat "docs/releases/${TAG}.md"
+            printf '\n---\n\n'
+            printf '平台镜像：`%s:%s`（`compose.yaml` 已固定），digest `%s@%s`。\n\n' "${IMAGE}" "${VERSION}" "${IMAGE}" "${DIGEST}"
+            printf '浏览器 sidecar：`%s:browser-%s`，digest `%s@%s`。\n' "${IMAGE}" "${VERSION}" "${IMAGE}" "${BROWSER_DIGEST}"
+          } > "${notes}"
+          release_args=(--title "Loopool v${VERSION}" --notes-file "${notes}" --verify-tag)
           if [[ "${PRERELEASE}" == "true" ]]; then
             release_args+=(--prerelease)
           else
             release_args+=(--latest)
           fi
-          gh release create "${TAG}" "${release_args[@]}"
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" "${release_args[@]}"
 
       # GHCR makes a new package private whatever the repository visibility, and
       # the smoke test above pulled while logged in. Check what a user gets.
       - name: Check anonymous pull
         env:
-          IMAGE: ${{ steps.release.outputs.image }}
-          VERSION: ${{ steps.release.outputs.version }}
+          IMAGE: ${{ needs.verify.outputs.image }}
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
           docker logout ghcr.io
           if ! docker manifest inspect "${IMAGE}:${VERSION}" > /dev/null; then
