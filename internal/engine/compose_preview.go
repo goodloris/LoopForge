@@ -58,6 +58,10 @@ type ComposePreviewConfig struct {
 	// Public is the public access switch: the preview host lets every
 	// request through, so preview URLs open without a ticket.
 	Public bool
+	// Egress is the outbound network switch: when on, the control plane
+	// stamps AllowEgress on deploy specs so previews can reach the
+	// internet. Off by default; takes effect on the next deploy.
+	Egress bool
 	Source string // ComposePreviewSourceEnv or ComposePreviewSourceSettings
 }
 
@@ -68,12 +72,14 @@ const (
 
 // LoadComposePreviewConfig reads AGENTFLOW_COMPOSE_PREVIEW_*. Public access
 // is on unless AGENTFLOW_COMPOSE_PREVIEW_PUBLIC is false, 0, no or off.
+// Egress is off unless AGENTFLOW_COMPOSE_PREVIEW_EGRESS is true, 1, yes or on.
 func LoadComposePreviewConfig() ComposePreviewConfig {
 	return ComposePreviewConfig{
 		RunnerID: strings.TrimSpace(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID")),
 		BaseURL:  strings.TrimSpace(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_BASE_URL")),
 		Secret:   []byte(strings.TrimSpace(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_SECRET"))),
 		Public:   composePreviewPublicEnv(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_PUBLIC")),
+		Egress:   composePreviewEgressEnv(os.Getenv("AGENTFLOW_COMPOSE_PREVIEW_EGRESS")),
 	}
 }
 
@@ -83,6 +89,16 @@ func composePreviewPublicEnv(value string) bool {
 		return false
 	}
 	return true
+}
+
+// composePreviewEgressEnv is off by default: egress weakens the preview's
+// isolation, so it must be opted into explicitly.
+func composePreviewEgressEnv(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", "1", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // PublicOn reports whether runner lets preview URLs open without a ticket:
@@ -202,7 +218,7 @@ func (e *Engine) ComposePreview() ComposePreviewConfig {
 	if !ok {
 		return ComposePreviewConfig{}
 	}
-	cfg = ComposePreviewConfig{RunnerID: host.RunnerID, BaseURL: host.BaseURL, Secret: []byte(host.Secret), Version: host.Version, Public: host.Public, Source: ComposePreviewSourceSettings}
+	cfg = ComposePreviewConfig{RunnerID: host.RunnerID, BaseURL: host.BaseURL, Secret: []byte(host.Secret), Version: host.Version, Public: host.Public, Egress: host.Egress, Source: ComposePreviewSourceSettings}
 	if host.PreviousSecret != "" {
 		cfg.PreviousSecret = []byte(host.PreviousSecret)
 	}
@@ -501,6 +517,7 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 			Env:         map[string]string{"LF_PREVIEW_ID": envID, "PREVIEW_ADMIN_PASSWORD": env.AdminPassword},
 			Ref:         env.Branch,
 			SHA:         sha,
+			AllowEgress: cfg.Egress,
 		},
 	}
 	if useSSH {

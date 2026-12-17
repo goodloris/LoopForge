@@ -69,6 +69,11 @@ type RunnerPreviewSpec struct {
 	Env         map[string]string `json:"env,omitempty"`         // compose interpolation variables (LF_PREVIEW_ID, PREVIEW_ADMIN_PASSWORD)
 	Ref         string            `json:"ref,omitempty"`         // branch
 	SHA         string            `json:"sha,omitempty"`
+	// AllowEgress is the platform egress switch stamped by the control
+	// plane: when true the runner's override leaves the default and
+	// repository networks non-internal, so the preview can reach the
+	// internet. Off by default (the preview has no outbound route).
+	AllowEgress bool `json:"allowEgress,omitempty"`
 }
 
 // ComposeFileOrDefault returns the compose file path relative to the repository root.

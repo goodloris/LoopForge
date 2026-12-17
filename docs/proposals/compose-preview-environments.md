@@ -39,7 +39,7 @@
 - 平台注入 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD` 两个环境变量（compose 插值）。
 - 校验拒绝（`docker compose config --format json` 的结果上检查）：`ports`、`privileged`、`cap_add`、`devices`、`container_name`、`userns_mode`、`cgroup_parent`、`network_mode`/`pid`/`ipc`/`uts` 为 host 或 `container:`、非 `volume` 类型挂载、`external` 网络、`external` 或带 `driver_opts` 的卷。任何一项违规都不启动。
 - 平台生成覆盖文件（每个服务）：`mem_limit: 2g`、`cpus: 2`、`pids_limit: 512`、`security_opt: [no-new-privileges:true]`；`default` 网络 `internal: true`；只有入口服务额外接入 `lf-edge-<envId>`（external）并带别名 `lf-<envId>`。
-- 已知限制：`internal` 网络 = 运行期无出站。需要出站的应用后续再提供 egress 策略。
+- 出站开关（`compose_preview_hosts.egress`，默认关闭；环境变量配置时为 `AGENTFLOW_COMPOSE_PREVIEW_EGRESS`，`true`/`1`/`yes`/`on` 开启）：关闭时 `default` 网络与仓库声明的网络都 `internal: true`，预览运行期无出站；开启时覆盖文件把它们写成 `internal: false`，之后部署的环境可访问外网（及宿主机网关），edge 网络不受影响（入站路径不变）。开关值由控制面 stamp 到每个 `preview_deploy` 的 `spec.AllowEgress`，所以改开关只在下一次部署生效，已运行的环境需重新部署。出站会削弱隔离，仅建议可信团队按需开启。`PUT /api/runners/{id}/preview-host/egress`（平台管理员，`{"egress": bool}`）。迁移 `migrations/070_compose_preview_egress.sql` 与 PostgreSQL 版，AutoMigrate 也会加。
 
 ## 5. 鉴权
 

@@ -700,6 +700,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.DELETE("/api/runners/:id/preview-host", api.previewHost.clear)
 	g.POST("/api/runners/:id/preview-host/rotate-secret", api.previewHost.rotate)
 	g.PUT("/api/runners/:id/preview-host/public", api.previewHost.setPublic)
+	g.PUT("/api/runners/:id/preview-host/egress", api.previewHost.setEgress)
 	g.GET("/api/assistant/sessions/:id/preview-envs", api.previewEnvs.conversationEnvs)
 	g.POST("/api/assistant/sessions/:id/preview-envs", api.previewEnvs.deployConversation)
 	g.GET("/api/runs/:id/stream", api.stream.streamRun)

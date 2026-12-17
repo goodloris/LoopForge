@@ -43,6 +43,10 @@ type previewState struct {
 	SHA    string `json:"sha"`
 	Host   string `json:"host"`
 	Port   int    `json:"port,omitempty"`
+	// AllowEgress is the egress switch the environment was deployed with;
+	// a redeploy of the same SHA with a different value is not a no-op.
+	// Missing in older state files, which reads as off (the old behaviour).
+	AllowEgress bool `json:"allowEgress,omitempty"`
 	// AnonymousVolumes are volumes the containers got from an image VOLUME
 	// (e.g. postgres). They carry no compose or lf.preview label, so
 	// `down -v` does not reliably remove them; teardown does by name.
@@ -130,6 +134,14 @@ func previewExecResult(ctx context.Context, result domain.RunnerPreviewResult, e
 	return execResult{status: domain.RunnerTaskSuccess, result: string(body)}
 }
 
+// previewDeployUnchanged reports whether a deploy may be skipped: the
+// environment is ready at the same SHA and host and was deployed with the
+// same egress switch. A changed switch must regenerate the override.
+func previewDeployUnchanged(state previewState, spec domain.RunnerPreviewSpec) bool {
+	return spec.SHA != "" && state.Status == domain.PreviewEnvReady && state.SHA == spec.SHA &&
+		state.Host == spec.Host && state.AllowEgress == spec.AllowEgress
+}
+
 func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation, spec domain.RunnerPreviewSpec) (domain.RunnerPreviewResult, error) {
 	envID, started := spec.EnvID, time.Now()
 	base := d.previewDir(envID)
@@ -138,7 +150,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if raw, err := os.ReadFile(statePath); err == nil {
 		_ = json.Unmarshal(raw, &state)
 	}
-	if spec.SHA != "" && state.Status == domain.PreviewEnvReady && state.SHA == spec.SHA && state.Host == spec.Host {
+	if previewDeployUnchanged(state, spec) {
 		if _, err := os.Stat(d.previewRoutePath(envID)); err == nil {
 			return domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: state.SHA}, nil
 		}
@@ -198,7 +210,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if len(problems) > 0 {
 		return failed(sha, "", fmt.Errorf("compose preview validation failed:\n  - %s", strings.Join(problems, "\n  - ")))
 	}
-	override, err := previewComposeOverride(envID, target)
+	override, err := previewComposeOverride(envID, target, spec.AllowEgress)
 	if err != nil {
 		return failed(sha, "", err)
 	}
@@ -226,7 +238,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if err := d.writePreviewRoute(ctx, spec.Host, envID, target.Port); err != nil {
 		return failed(sha, logs, err)
 	}
-	writePreviewState(statePath, previewState{Status: domain.PreviewEnvReady, SHA: sha, Host: spec.Host, Port: target.Port, AnonymousVolumes: anonymous})
+	writePreviewState(statePath, previewState{Status: domain.PreviewEnvReady, SHA: sha, Host: spec.Host, Port: target.Port, AllowEgress: spec.AllowEgress, AnonymousVolumes: anonymous})
 	return domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: sha, Seconds: int(time.Since(started).Seconds()), LogsTail: logs}, nil
 }
 

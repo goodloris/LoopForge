@@ -3979,6 +3979,32 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/runners/{runnerId}/preview-host/egress:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    put:
+      tags: [Runs]
+      operationId: setPreviewHostEgress
+      description: "Turn outbound network access on or off for the preview host (platform administrators). On: environments deployed afterwards get non-internal networks and can reach the internet; off (the default): their networks are internal, so a preview has no route out. The switch is stamped on each deploy task, so it takes effect on the next deploy, not on already-running environments; redeploy an environment to change it. The configuration version and secret stay. 409 while AGENTFLOW_COMPOSE_PREVIEW_* configures the host (set AGENTFLOW_COMPOSE_PREVIEW_EGRESS there) or when the runner is not the current host. Egress weakens the preview's isolation; enable it only for trusted teams that need it."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [egress]
+              properties:
+                egress: {type: boolean}
+      responses:
+        "200":
+          $ref: "#/components/responses/PreviewHost"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/runs/{runId}/telemetry:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -5879,6 +5905,7 @@ components:
         secretSet: {type: boolean}
         public: {type: boolean, description: "Public access switch (on by default; AGENTFLOW_COMPOSE_PREVIEW_PUBLIC=false turns it off for environment configuration): the preview gateway lets every request through, so preview URLs open without a ticket"}
         publicActive: {type: boolean, description: The preview host reported that it applies public access (it learns the switch from its heartbeat response)}
+        egress: {type: boolean, description: "Outbound network switch (off by default; AGENTFLOW_COMPOSE_PREVIEW_EGRESS=true turns it on for environment configuration): environments deployed afterwards get non-internal networks and can reach the internet. Stamped on each deploy, so it takes effect on the next deploy, not on running environments"}
         version: {type: integer, format: int64, description: Grows whenever the runner must fetch the secret again}
         updatedAt: {type: string, format: date-time}
         canManage: {type: boolean}

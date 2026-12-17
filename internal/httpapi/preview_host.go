@@ -26,6 +26,7 @@ import (
 //	g.DELETE("/api/runners/:id/preview-host", h.clear)
 //	g.POST("/api/runners/:id/preview-host/rotate-secret", h.rotate)
 //	g.PUT("/api/runners/:id/preview-host/public", h.setPublic)
+//	g.PUT("/api/runners/:id/preview-host/egress", h.setEgress)
 //	g.GET("/runners/self/preview-config", h.selfConfig)   (runner session)
 type previewHostHandlers struct {
 	*deps
@@ -44,8 +45,11 @@ type previewHostView struct {
 	SecretSet bool           `json:"secretSet"`
 	// Public is the public access switch; PublicActive says the preview
 	// host applies it, so preview URLs open directly.
-	Public           bool       `json:"public"`
-	PublicActive     bool       `json:"publicActive"`
+	Public       bool `json:"public"`
+	PublicActive bool `json:"publicActive"`
+	// Egress is the outbound network switch; it takes effect on the next
+	// deploy, so there is no "active" counterpart reported by the host.
+	Egress           bool       `json:"egress"`
 	Version          int64      `json:"version"`
 	UpdatedAt        *time.Time `json:"updatedAt,omitempty"`
 	CanManage        bool       `json:"canManage"`
@@ -59,7 +63,7 @@ func (h *previewHostHandlers) view(c *gin.Context) previewHostView {
 	admin := !authRequired() || h.isPlatformAdmin(c.Request)
 	v := previewHostView{
 		Source: cfg.Source, Enabled: problem == "", Problem: problem, RunnerID: cfg.RunnerID, BaseURL: cfg.BaseURL,
-		SecretSet: len(cfg.Secret) > 0, Version: cfg.Version, Public: cfg.Public, MinRunnerVersion: domain.RunnerVersionComposePreview,
+		SecretSet: len(cfg.Secret) > 0, Version: cfg.Version, Public: cfg.Public, Egress: cfg.Egress, MinRunnerVersion: domain.RunnerVersionComposePreview,
 		CanManage: cfg.Source != engine.ComposePreviewSourceEnv && admin,
 	}
 	if cfg.Source == engine.ComposePreviewSourceSettings {
@@ -267,6 +271,30 @@ func (h *previewHostHandlers) setPublic(c *gin.Context) {
 		return
 	}
 	if _, err := h.repo.SetComposePreviewPublic(strings.TrimSpace(c.Param("id")), *input.Public, h.actorID(c)); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, h.view(c))
+}
+
+// setEgress turns the outbound network switch on or off ({"egress": bool}).
+// It takes effect on the next deploy: environments already running keep
+// their current network isolation until they are redeployed.
+func (h *previewHostHandlers) setEgress(c *gin.Context) {
+	if !h.manageable(c) {
+		return
+	}
+	var input struct {
+		Egress *bool `json:"egress"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	if input.Egress == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "egress is required"})
+		return
+	}
+	if _, err := h.repo.SetComposePreviewEgress(strings.TrimSpace(c.Param("id")), *input.Egress, h.actorID(c)); err != nil {
 		h.writeError(c, err)
 		return
 	}

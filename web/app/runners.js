@@ -583,6 +583,7 @@ function renderRunnersView(){
   list.querySelectorAll('[data-preview-clear]').forEach(btn=>btn.onclick=()=>clearPreviewHost(btn.dataset.previewClear));
   list.querySelectorAll('[data-preview-rotate]').forEach(btn=>btn.onclick=()=>rotatePreviewHostSecret(btn.dataset.previewRotate));
   list.querySelectorAll('[data-preview-public]').forEach(input=>input.onchange=()=>setPreviewHostPublic(input.dataset.previewPublic,input));
+  list.querySelectorAll('[data-preview-egress]').forEach(input=>input.onchange=()=>setPreviewHostEgress(input.dataset.previewEgress,input));
   list.querySelectorAll('[data-preview-base-url]').forEach(input=>{
     input.onchange=()=>{const value=input.value.trim();if(value&&value!==state.previewHost?.baseUrl)setPreviewHost(input.dataset.previewBaseUrl,value)};
     input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur()}};
@@ -794,6 +795,7 @@ function runnerPreviewHostHTML(r){
     <div class="runner-preview-host-head"><b>${isHost?'预览主机':'可作预览主机'}</b><span class="runner-preview-edge${healthy?' ok':''}">${escapeHTML(runnerPreviewEdgeLabel(report))}</span></div>
     <div class="runner-preview-host-body">${url}${actions}</div>
     ${isHost?runnerPreviewPublicHTML(host,id):''}
+    ${isHost?runnerPreviewEgressHTML(host,id):''}
     ${notes.map(n=>`<p class="runner-preview-note">${escapeHTML(n)}</p>`).join('')}
   </div>`;
 }
@@ -810,6 +812,22 @@ async function setPreviewHostPublic(runnerId,input){
   try{
     state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/public`,{method:'PUT',body:JSON.stringify({public:on})});
     toast(on?'已开启公开访问，机器会在下一次心跳生效':'已关闭公开访问，新打开的预览需经平台票据','ok');renderRunnersView();
+  }catch(err){input.checked=!on;toast(err.message);refreshRunners(true)}
+}
+// The egress (outbound network) switch of the current host: a checkbox for
+// admins, a plain line for everyone else. Unlike public access it only takes
+// effect on the next deploy, so the copy says so.
+function runnerPreviewEgressHTML(host,id){
+  const hint=host.egress?'预览环境可访问外网（降低隔离），下次部署生效':'预览环境运行期无出站（默认隔离）';
+  if(!host.canManage)return `<p class="runner-preview-note">${escapeHTML(host.egress?'出站访问已开启：'+hint:'出站访问已关闭：'+hint)}</p>`;
+  return `<label class="runner-preview-public" title="${escapeHTML(hint)}"><input type="checkbox" data-preview-egress="${id}" ${host.egress?'checked':''}> 允许出站 <span class="muted">${escapeHTML(hint)}</span></label>`;
+}
+async function setPreviewHostEgress(runnerId,input){
+  const on=!!input.checked;
+  if(on&&!await afConfirm({title:'开启出站访问',message:'开启后，之后部署的预览环境不再是隔离网络，容器可以访问外网和宿主机网关。这会降低预览环境的隔离性，仅建议在可信团队、确有外部依赖时开启。开关在下一次部署时生效，已运行的环境需重新部署。',confirmText:'开启出站访问'})){input.checked=false;return;}
+  try{
+    state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/egress`,{method:'PUT',body:JSON.stringify({egress:on})});
+    toast(on?'已开启出站访问，下次部署生效':'已关闭出站访问，下次部署恢复隔离','ok');renderRunnersView();
   }catch(err){input.checked=!on;toast(err.message);refreshRunners(true)}
 }
 // The host verifies with an older secret than the platform signs with: just

@@ -635,4 +635,25 @@ func TestPreviewHostPublicAccess(t *testing.T) {
 	if out := heartbeat("pa-host", synced); out["previewPublic"] != false {
 		t.Fatalf("host not told public is off: %v", out)
 	}
+
+	// Egress switch: off by default, toggled by platform admins only, no
+	// version bump (it rides the next deploy spec, not the heartbeat).
+	if hostView(call("pa-owner", h.get, http.MethodGet, "", "")).Egress {
+		t.Fatal("egress should default to off")
+	}
+	if rec := call("pa-owner", h.setEgress, http.MethodPut, "pa-host", `{"egress":true}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("owner egress switch = %d", rec.Code)
+	}
+	if rec := call("pa-admin", h.setEgress, http.MethodPut, "pa-host", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing egress = %d", rec.Code)
+	}
+	if rec := call("pa-admin", h.setEgress, http.MethodPut, "pa-other", `{"egress":true}`); rec.Code != http.StatusConflict {
+		t.Fatalf("egress on another runner = %d", rec.Code)
+	}
+	egBefore, _ := st.ComposePreviewHost()
+	on := hostView(call("pa-admin", h.setEgress, http.MethodPut, "pa-host", `{"egress":true}`))
+	egAfter, _ := st.ComposePreviewHost()
+	if !on.Egress || !egAfter.Egress || egAfter.Version != egBefore.Version {
+		t.Fatalf("egress on: view %+v, stored %+v (version was %d)", on, egAfter, egBefore.Version)
+	}
 }

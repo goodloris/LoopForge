@@ -27,7 +27,7 @@ func (r *PreviewsRepo) ComposePreviewHost() (domain.ComposePreviewHost, bool) {
 	}
 	host := domain.ComposePreviewHost{
 		RunnerID: row.RunnerID, BaseURL: row.BaseURL, Secret: row.Secret, Version: row.Version,
-		Public: row.PublicAccess, UpdatedBy: row.UpdatedBy, UpdatedAt: timeOrZero(row.Updated),
+		Public: row.PublicAccess, Egress: row.Egress, UpdatedBy: row.UpdatedBy, UpdatedAt: timeOrZero(row.Updated),
 	}
 	if row.PreviousUntil != nil && time.Now().Before(*row.PreviousUntil) {
 		host.PreviousSecret = row.PreviousSecret
@@ -101,6 +101,23 @@ func (r *PreviewsRepo) ClearComposePreviewHost(runnerID string, by int64) error 
 func (r *PreviewsRepo) SetComposePreviewPublic(runnerID string, public bool, by int64) (domain.ComposePreviewHost, error) {
 	res := r.DB.Model(&composePreviewHostRow{}).Where("id = ? AND runner_id = ? AND runner_id <> ''", composePreviewHostID, strings.TrimSpace(runnerID)).
 		Updates(map[string]any{"public_access": public, "updated_by": by, "updated_at": time.Now().UTC()})
+	if res.Error != nil {
+		return domain.ComposePreviewHost{}, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.ComposePreviewHost{}, ErrPreviewHostChanged
+	}
+	host, _ := r.ComposePreviewHost()
+	return host, nil
+}
+
+// SetComposePreviewEgress turns the outbound network switch on or off for
+// the preview host runnerID. The version stays: it changes no secret, and
+// the value reaches the runner on the next deploy (stamped on the spec), so
+// existing environments must be redeployed to pick it up.
+func (r *PreviewsRepo) SetComposePreviewEgress(runnerID string, egress bool, by int64) (domain.ComposePreviewHost, error) {
+	res := r.DB.Model(&composePreviewHostRow{}).Where("id = ? AND runner_id = ? AND runner_id <> ''", composePreviewHostID, strings.TrimSpace(runnerID)).
+		Updates(map[string]any{"egress": egress, "updated_by": by, "updated_at": time.Now().UTC()})
 	if res.Error != nil {
 		return domain.ComposePreviewHost{}, res.Error
 	}
