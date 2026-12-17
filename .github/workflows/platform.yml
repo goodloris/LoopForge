@@ -23,6 +23,7 @@ jobs:
         with:
           node-version: '22'
       - run: python3 scripts/test-install.py -v
+      - run: python3 scripts/test-prepare-release.py -v
       - name: Check that .env loads without being executed
         run: |
           bash -n scripts/load-env.sh scripts/test-load-env.sh scripts/install.sh scripts/dev.sh start.sh

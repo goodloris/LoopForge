@@ -92,7 +92,7 @@ Run it as the installation owner, including an ordinary Linux user. If that user
 
 `compose.yaml` is the published-image stack and never builds: `./start.sh`, `scripts/install.sh` and a plain `docker compose --profile platform up` all pull the GHCR release pinned there (currently `ghcr.io/goodloris/loopforge:0.14.0`). The pin matches the checkout's migrations and seeds, so check out a release tag when you install. Set `LOOPFORGE_IMAGE` (for example to an `@sha256:` digest) only to override it; a value saved in `.env` takes precedence over later pin changes.
 
-To upgrade, update the checkout first, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 050 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
+To upgrade, [back up the database and `.env`](#backing-up-before-an-upgrade), update the checkout, apply any manual migrations required by the release, then refresh the containers. The Compose upgrade applies sandbox migration 050 before starting the platform when needed. See [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets).
 
 ```bash
 git fetch --tags && git checkout vX.Y.Z
@@ -125,6 +125,38 @@ NPM_CONFIG_REGISTRY=https://registry.npmmirror.com
 
 `GOPROXY` covers `go mod download` and the Go builds; `NPM_CONFIG_REGISTRY` covers the chatbot bundle and the CLIs installed into the image at build time (it is not persisted into the image, so runtime CLI installs in sandboxes keep the default). The native build path (`bash scripts/dev.sh`) reads `GOPROXY` from `.env` through the same loader and feeds it to the host `go`. A plain `docker build` honours the same `--build-arg GOPROXY=… --build-arg NPM_CONFIG_REGISTRY=…`.
 
+### Backing up before an upgrade
+
+An upgrade writes no automatic dump (the only exception is sandbox migration 050, see [Migrating existing sandboxes to inline assets](#migrating-existing-sandboxes-to-inline-assets)), and [rolling back](#rolling-back) needs one. Stop the platform first so the dump is consistent, and run the dump under `umask 077` so only you can read the file. Replace `<old-version>` with the version currently installed (for example `0.13.0`):
+
+```bash
+./start.sh stop platform
+# PostgreSQL
+(umask 077; docker compose exec -T postgres pg_dump -U loopforge -d loopforge --no-owner > loopforge-<old-version>.sql)
+# MySQL
+(umask 077; docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqldump --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF --hex-blob -u loopforge loopforge' > loopforge-<old-version>.sql)
+```
+
+Keep a copy of `.env` next to the dump, as privately: it holds the keys that decrypt credentials stored in the database. The platform stays stopped until the upgrade (`./start.sh pull`) starts the new release.
+
+### Rolling back
+
+To return to the release you backed up from, keep the platform stopped, recreate the database, load the dump taken before the upgrade, then check out the old release and start it. Replace `<old-version>` as above:
+
+```bash
+./start.sh stop platform
+# PostgreSQL
+docker compose exec -T postgres psql -U loopforge -d postgres -c 'DROP DATABASE loopforge' -c 'CREATE DATABASE loopforge OWNER loopforge'
+docker compose exec -T postgres psql -U loopforge -d loopforge -v ON_ERROR_STOP=1 < loopforge-<old-version>.sql
+# MySQL
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge -e "DROP DATABASE loopforge; CREATE DATABASE loopforge CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"'
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' < loopforge-<old-version>.sql
+
+git checkout v<old-version> && ./start.sh
+```
+
+Work done on the newer release after the dump is lost. The release notes say what else a rollback involves, for example how execution machines return to the older runner.
+
 ### Offline installation and private registries
 
 Check out the same platform release on a connected machine and the target. Use Docker daemons of the same CPU architecture. On the connected machine, create a portable archive with the platform image, the database images in `compose.yaml` (PostgreSQL by default, MySQL when selected) and the release browser sidecar where available.
@@ -154,7 +186,7 @@ Enable **Keep dependency download cache** on a platform-hosted Docker sandbox pr
 
 ### Access and release publishing
 
-Pushing a `vX.Y.Z` tag on `main` runs the `release` workflow once the `platform` workflow has passed on that commit. The tagged `compose.yaml` must already pin `loopforge:X.Y.Z`. It publishes `ghcr.io/<owner>/loopforge` as `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, smoke-tests the pushed digest with `./start.sh`, and creates the GitHub Release. Forks publish under their own owner; set the GHCR package visibility/access for your team before distributing the image. Images are pulled only when missing by default; use an immutable tag/digest, or set `LOOPFORGE_PULL_POLICY=always` when updating a mutable tag. Existing `.env` values take precedence; change the saved image or URL there when updating an installation. Compose waits for the API's health check with a bounded timeout before installing schema extensions and seeds.
+A release starts with a PR that runs `scripts/prepare-release.sh X.Y.Z`: it pins `loopforge:X.Y.Z` in `compose.yaml` and in this page, and adds skeletons for the `CHANGELOG.md` section and for `docs/releases/vX.Y.Z.md`, the GitHub Release body. Fill in every `TODO` before merging. Pushing a `vX.Y.Z` tag on `main` runs the `release` workflow; the tag can be pushed right after the merge. The workflow checks the pins, the notes file and the CHANGELOG heading, builds amd64 and arm64 on native runners while it waits up to 40 minutes for the `platform` workflow on that commit, and fails as soon as that run fails or is cancelled. Once CI has passed it publishes `ghcr.io/<owner>/loopforge` as `sha-<commit>`, smoke-tests that digest with `./start.sh`, adds the `X.Y.Z` tag (and `X.Y` and `latest` when it is the newest stable release in that line), and creates the GitHub Release from `docs/releases/vX.Y.Z.md` followed by the image digests. Rerunning it for an existing Release (workflow_dispatch with `source_ref`) republishes the images and leaves the Release body unchanged. The browser sidecar is rebuilt only when its build context, base image or build arguments change; otherwise the earlier sidecar gets the new `browser-X.Y.Z` tag. Its Chromium and fonts then stay at the versions of that earlier build; run the workflow with `rebuild_browser` to pick up Debian updates. Forks publish under their own owner; set the GHCR package visibility/access for your team before distributing the image. Images are pulled only when missing by default; use an immutable tag/digest, or set `LOOPFORGE_PULL_POLICY=always` when updating a mutable tag. Existing `.env` values take precedence; change the saved image or URL there when updating an installation. Compose waits for the API's health check with a bounded timeout before installing schema extensions and seeds.
 
 On a password-only installation, open the platform and create the first account in the browser. If no administrator is configured, the login page offers this setup step and grants the account platform administration.
 
