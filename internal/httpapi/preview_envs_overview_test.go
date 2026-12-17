@@ -85,7 +85,7 @@ func TestPreviewEnvOverview(t *testing.T) {
 		byID[item.ID] = item
 	}
 	chat := byID["pe-chat"]
-	if chat.Source != "conversation" || chat.Retention.Rule != engine.PreviewRetentionConversationTTL || chat.Retention.ExpiresAt.IsZero() ||
+	if chat.Source != "conversation" || chat.Retention.Rule != engine.PreviewRetentionConversationTTL || chat.Retention.ExpiresAt == nil ||
 		!chat.ConversationLive || chat.ConversationOwner != "ov-owner" || chat.ProjectName != "Demo" || !chat.CanDestroy {
 		t.Fatalf("admin chat item = %+v", chat)
 	}
@@ -124,7 +124,7 @@ func TestPreviewEnvOverview(t *testing.T) {
 	}
 	eng.SetComposePreviewConversationTTL(0)
 	noTTL := list("ov-admin", "?rule=conversation")
-	if noTTL.ConversationTTLSeconds != 0 || len(noTTL.Items) != 1 || noTTL.Items[0].ID != "pe-chat" || !noTTL.Items[0].Retention.ExpiresAt.IsZero() {
+	if noTTL.ConversationTTLSeconds != 0 || len(noTTL.Items) != 1 || noTTL.Items[0].ID != "pe-chat" || noTTL.Items[0].Retention.ExpiresAt != nil {
 		t.Fatalf("no TTL list = %+v", noTTL)
 	}
 }

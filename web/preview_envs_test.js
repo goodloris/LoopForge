@@ -117,7 +117,7 @@ function load(extra = {}) {
   assert.match(html, /shop-web/, 'repositoryName from the API wins');
   assert.match(html, /data-preview-env-source="conversation" data-preview-env-source-id="c-1"/);
   assert.match(html, /Demo &lt;chat>/);
-  assert.match(html, /对话（bob）/, 'a conversation without a visible title is plain text');
+  assert.match(html, /对话 <span class="muted">（bob）<\/span>/, 'a conversation without a visible title is plain text');
   assert.doesNotMatch(html, /data-preview-env-source-id="c-2"/);
   assert.match(html, /data-preview-env-source="run" data-preview-env-source-id="run-7"/);
   assert.match(html, /对话存在期间保留/);
@@ -136,6 +136,7 @@ function load(extra = {}) {
   ]});
   assert.match(html, /下一轮清理时回收/);
   assert.match(html, /对话归档后按需求规则回收/);
+  assert.equal(ovCtx.previewEnvDateText('0001-01-01T00:00:00Z'), '', 'Go zero time is not a date');
   assert.match(ovCtx.previewEnvTTLText(0), /不删除、不归档就一直保留/);
   assert.match(ovCtx.previewEnvTTLText(72 * 3600), /72 小时后回收/);
 })().catch(err => { console.error(err); process.exit(1); });

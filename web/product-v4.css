@@ -2378,6 +2378,9 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-preview-envs-filter{margin-left:auto;width:auto;min-width:180px}
 #runnersView .runner-preview-envs-note{margin:0 0 10px;font-size:12px}
 #runnersView #previewEnvOverview .preview-env-card .detail-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+/* Values inside a fact (removal badge and its note) are not fact labels. */
+#runnersView #previewEnvOverview .detail-fact b span{display:inline-flex;font-size:12px;color:inherit;text-transform:none;letter-spacing:normal}
+#runnersView #previewEnvOverview .detail-fact b span.muted{color:var(--hui-muted);font-weight:400}
 #runnersView #runnerAutoAssign{flex:none;height:30px;min-height:30px;padding:0 12px;font-size:12.5px}
 #runnersView #runnerAutoAssign[hidden]{display:none}
 #runnersView .runner-count{color:var(--rv-muted);font-size:12px;font-variant-numeric:tabular-nums}

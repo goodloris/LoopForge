@@ -463,8 +463,10 @@ const (
 
 // PreviewRetention is the rule that will tear an environment down.
 type PreviewRetention struct {
-	Rule      string    `json:"rule"`
-	ExpiresAt time.Time `json:"expiresAt,omitempty"`
+	Rule string `json:"rule"`
+	// ExpiresAt is nil when nothing time-based removes the environment
+	// (a pointer so the zero time is omitted instead of sent as year 1).
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 }
 
 // PreviewRetentionOf mirrors previewTeardownDue for display. conversationLive
@@ -482,7 +484,8 @@ func (e *Engine) PreviewRetentionOf(env domain.PreviewEnvironment, conversationL
 		if env.Status == domain.PreviewEnvDeploying {
 			return PreviewRetention{Rule: PreviewRetentionConversationTTL}
 		}
-		return PreviewRetention{Rule: PreviewRetentionConversationTTL, ExpiresAt: previewLastDeploy(env).Add(ttl)}
+		expires := previewLastDeploy(env).Add(ttl)
+		return PreviewRetention{Rule: PreviewRetentionConversationTTL, ExpiresAt: &expires}
 	case env.IssueID != "":
 		if ttl == 0 && env.ConversationID != "" && conversationLive {
 			return PreviewRetention{Rule: PreviewRetentionConversation}

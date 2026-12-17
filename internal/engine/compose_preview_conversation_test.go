@@ -307,7 +307,7 @@ func TestPreviewRetentionOf(t *testing.T) {
 	deployed := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	conv := domain.PreviewEnvironment{ConversationID: "c", DeployedAt: deployed}
 	issue := domain.PreviewEnvironment{ConversationID: "c", IssueID: "i", DeployedAt: deployed}
-	if got := e.PreviewRetentionOf(conv, true); got.Rule != PreviewRetentionConversationTTL || !got.ExpiresAt.Equal(deployed.Add(composePreviewConversationTTL)) {
+	if got := e.PreviewRetentionOf(conv, true); got.Rule != PreviewRetentionConversationTTL || got.ExpiresAt == nil || !got.ExpiresAt.Equal(deployed.Add(composePreviewConversationTTL)) {
 		t.Fatalf("default conversation = %+v", got)
 	}
 	if got := e.PreviewRetentionOf(issue, true); got.Rule != PreviewRetentionRequirement {
@@ -315,14 +315,14 @@ func TestPreviewRetentionOf(t *testing.T) {
 	}
 	deploying := conv
 	deploying.Status = domain.PreviewEnvDeploying
-	if got := e.PreviewRetentionOf(deploying, true); got.Rule != PreviewRetentionConversationTTL || !got.ExpiresAt.IsZero() {
+	if got := e.PreviewRetentionOf(deploying, true); got.Rule != PreviewRetentionConversationTTL || got.ExpiresAt != nil {
 		t.Fatalf("deploying conversation = %+v", got)
 	}
 	if got := e.PreviewRetentionOf(domain.PreviewEnvironment{LastRunID: "r"}, false); got.Rule != PreviewRetentionManual {
 		t.Fatalf("run = %+v", got)
 	}
 	e.SetComposePreviewConversationTTL(0)
-	if got := e.PreviewRetentionOf(conv, true); got.Rule != PreviewRetentionConversation || !got.ExpiresAt.IsZero() {
+	if got := e.PreviewRetentionOf(conv, true); got.Rule != PreviewRetentionConversation || got.ExpiresAt != nil {
 		t.Fatalf("no TTL conversation = %+v", got)
 	}
 	if got := e.PreviewRetentionOf(issue, true); got.Rule != PreviewRetentionConversation {

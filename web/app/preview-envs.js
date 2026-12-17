@@ -124,7 +124,8 @@ const PREVIEW_ENV_RETENTION={
 };
 function previewEnvDateText(value){
   const d=new Date(value||'');
-  if(Number.isNaN(d.getTime()))return '';
+  // Go sends an unset time as 0001-01-01T00:00:00Z.
+  if(Number.isNaN(d.getTime())||d.getUTCFullYear()<2000)return '';
   const p=n=>String(n).padStart(2,'0');
   return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
@@ -150,9 +151,9 @@ function previewEnvSourceHTML(item){
   const button=(kind,id,label)=>`<button type="button" class="button ghost small" data-preview-env-source="${kind}" data-preview-env-source-id="${escapeHTML(id)}" data-preview-env-project="${escapeHTML(item.projectId||'')}">${escapeHTML(label)}</button>`;
   if(item.source==='issue')return button('issue',item.issueId,previewEnvT('需求：','Requirement: ')+(item.issueTitle||item.issueId));
   if(item.source==='conversation'){
-    const owner=item.conversationOwner?previewEnvT(`（${item.conversationOwner}）`,` (${item.conversationOwner})`):'';
-    if(item.conversationTitle)return button('conversation',item.conversationId,previewEnvT('对话：','Conversation: ')+item.conversationTitle)+escapeHTML(owner);
-    return escapeHTML(previewEnvT('对话','Conversation')+owner);
+    const owner=item.conversationOwner?` <span class="muted">${escapeHTML(previewEnvT(`（${item.conversationOwner}）`,`(${item.conversationOwner})`))}</span>`:'';
+    if(item.conversationTitle)return button('conversation',item.conversationId,previewEnvT('对话：','Conversation: ')+item.conversationTitle)+owner;
+    return escapeHTML(previewEnvT('对话','Conversation'))+owner;
   }
   return item.lastRunId?button('run',item.lastRunId,previewEnvT('运行 ','Run ')+item.lastRunId):'—';
 }
