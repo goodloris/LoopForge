@@ -361,7 +361,7 @@ function evoListProgress(row){
 function evoListProblem(row){
   const {r,p,title}=row;
   if(!r)return {title:p.title||'历史修改',kind:'修改记录'};
-  const raw=r.c.label||title,verification=String(raw).match(/^verification\s+(.+?)\s+command(?:\s|$)/i);
+  const raw=evoClusterText(r.c,title),verification=String(raw).match(/^verification\s+(.+?)\s+command(?:\s|$)/i);
   const kind=r.c.kind||r.f.signals?.[0]?.kind;
   return {title:evoProblemText(raw),kind:verification?'验收检查未通过':EVO_SIGNALS[kind]||(r.f.clusters?.length?'问题线索':'反馈 / 问题线索')};
 }
@@ -377,11 +377,28 @@ function evoProblemText(text){
     return match?`${match[1]}${match[2]}未通过`:line;
   }).join('\n');
 }
+// Cluster labels mask digits with "#" so repeats group together. Show the
+// latest real occurrence instead, so titles read "调用 1 次" rather than "调用 # 次".
+function evoClusterText(c,fallback=''){
+  let latest=null;
+  for(const o of c?.occurrences||[])if(o?.detail&&(!latest||(Date.parse(o.createdAt)||0)>=(Date.parse(latest.createdAt)||0)))latest=o;
+  const line=String(latest?.detail||'').trim().split('\n')[0].trim();
+  if(!line)return c?.label||fallback;
+  const chars=[...line];
+  return chars.length>80?chars.slice(0,79).join('')+'…':line;
+}
 function evoIssueRows(){
   return (evo.findings||evo.overview?.findings||[]).flatMap(f=>{
     const clusters=f.clusters?.length?f.clusters:[{label:f.signals?.[0]?.detail||f.summary||f.title,count:f.signals?.length||0,runs:f.sampleRunIds?.length||0}];
-    return clusters.map((c,i)=>({f,c,key:c.id||(f.clusters?.length?`legacy-${i}`:''),title:evoProblemText(c.label||f.title)}));
+    return clusters.map((c,i)=>({f,c,key:c.id||(f.clusters?.length?`legacy-${i}`:''),title:evoProblemText(evoClusterText(c,f.title))}));
   });
+}
+// A proposal covers its whole finding. When it has to stand for one cluster,
+// pick the one affecting the most runs, then the most frequent, then the most
+// recent; cluster order is a hash and says nothing about importance.
+function evoPrimaryIssueRow(findingId,proposalId=''){
+  const rows=evoIssueRows().filter(r=>r.f.id===findingId||(proposalId&&r.f.proposalId===proposalId));
+  return rows.sort((a,b)=>(b.c.runs||0)-(a.c.runs||0)||(b.c.count||0)-(a.c.count||0)||evoIssueTime(b)-evoIssueTime(a))[0]||null;
 }
 function evoIssueState(f){
   if(f.status==='resolved'||f.status==='dismissed')return 'done';
@@ -753,7 +770,7 @@ function evoProblemHTML(r,p=null){
   const records=r?`<div id="evoRunPreview" class="evo-run-preview"></div><details class="evo-detail-more" id="evoRunDetails"><summary>全部运行记录</summary><select class="kb-input" aria-label="运行结果" data-evo-record-status><option value="">全部结果</option><option value="failed">失败</option><option value="succeeded">成功</option><option value="reworked">返工后成功</option><option value="unavailable">记录不可用</option></select><div id="evoFindingRecords" aria-live="polite"></div></details><details class="evo-detail-more" id="evoDiagnosisDetails"><summary>诊断与处理</summary>${evoFindingStats(r)}<p>处理范围：${escapeHTML(evoProductName(f.assetName||f.assetId,f.assetKind,f.assetId))} 的全部问题。</p><div class="evo-finding-actions">${evoIssueState(f)==='done'?`<span>${escapeHTML(f.closeNote||'已归档')}</span>`:`<button type="button" class="kb-btn small" data-evo-snooze="${escapeHTML(f.id)}" data-days="${evoSnoozed(f)?0:EVO_SNOOZE_DAYS}"${f.status!=='open'?' disabled':''}>${evoSnoozed(f)?'取消暂缓':'暂缓 7 天'}</button>${evoDismissButtonHTML(f)}${!f.triage?'<button type="button" class="kb-btn small" data-evo-rediagnose>重新检查</button>':''}`}</div></details>`:'';
   const t=f?.triage,judgment=t?({fix:'建议处理',watch:'继续观察',noise:'可能偶发'}[t.verdict]||'待判断'):'依据不足';
   const estimate=t&&Number.isFinite(t.score)?`预计每周额外 ${evoNum(t.score)} 次问题运行`:'暂无影响估计';
-  return `<h2>问题判断${r?`<span class="evo-muted">${c.runs||0} 次运行受影响</span>`:''}</h2><div class="evo-judgment-summary"><strong class="v-${escapeHTML(t?.verdict||'unknown')}">${escapeHTML(judgment)}</strong><span>${estimate}</span></div><p class="evo-judgment-scope">原问题判定针对整个${escapeHTML(evoKindLabel(f?.assetKind))}，不是本类问题的独立评分。</p>${p?.rationale?`<p class="evo-problem-lead">${escapeHTML(evoProblemText(c?.label||f?.title||p.title))}</p><details class="evo-detail-more evo-cause" id="evoRationaleDetails"><summary>修改理由 · 模型建议，待验证</summary><p id="evoFindingEvidence" class="evo-problem-lead">${escapeHTML(p.rationale)}</p></details>`:`<p id="evoFindingEvidence" class="evo-problem-lead">${escapeHTML(evoProblemText(f?.summary||c?.label||p?.title||'关联问题未载入'))}</p>`}${records}`;
+  return `<h2>问题判断${r?`<span class="evo-muted">${c.runs||0} 次运行受影响</span>`:''}</h2><div class="evo-judgment-summary"><strong class="v-${escapeHTML(t?.verdict||'unknown')}">${escapeHTML(judgment)}</strong><span>${estimate}</span></div><p class="evo-judgment-scope">原问题判定针对整个${escapeHTML(evoKindLabel(f?.assetKind))}，不是本类问题的独立评分。</p>${p?.rationale?`<p class="evo-problem-lead">${escapeHTML(evoProblemText((c&&evoClusterText(c))||f?.title||p.title))}</p><details class="evo-detail-more evo-cause" id="evoRationaleDetails"><summary>修改理由 · 模型建议，待验证</summary><p id="evoFindingEvidence" class="evo-problem-lead">${escapeHTML(p.rationale)}</p></details>`:`<p id="evoFindingEvidence" class="evo-problem-lead">${escapeHTML(evoProblemText(f?.summary||(c&&evoClusterText(c))||p?.title||'关联问题未载入'))}</p>`}${records}`;
 }
 function evoOpenFinding(id,key,fromRoute=false){
   if(!fromRoute)return evoNavigate(`#/evolution/findings/${encodeURIComponent(id)}/${encodeURIComponent(key||'')}`);
@@ -831,7 +848,7 @@ async function evoLoadDetailProposal(m){
     m.proposal=p;
     evoRefreshProcessTrial(p);
     if(m.openerKey.startsWith('proposal:'))m.openerKey=`asset:${evoAssetKey(p.assetKind,p.assetId)}`;
-    if(!m.row)m.row=evoIssueRows().find(r=>r.f.id===p.findingId||r.f.proposalId===p.id)||null;
+    if(!m.row)m.row=evoPrimaryIssueRow(p.findingId,p.id);
     evoDetailLayout(m,p);
     $('#evoTrialHost').innerHTML=p.status==='pending'&&p.summary?.passed&&p.candidateContent?`<dialog id="evoDetailCanary" class="evo-review-trial-dialog" aria-labelledby="evoTrialTitle"><header><h2 id="evoTrialTitle">${evoReviewIcon('flask')}试用</h2><button type="button" class="kb-btn quiet small" data-evo-trial-close aria-label="关闭试用设置">${evoReviewIcon('close')}</button></header>${evoCanaryFormHTML(p.id)}</dialog>`:'';
     if(formState&&$('#evoDetailCanary')){$('#evoCanaryPercent').value=formState.percent;$('#evoCanaryMinRuns').value=formState.min;$('#evoDetailCanary').showModal();if(formState.focus)document.getElementById(formState.focus)?.focus({preventScroll:true})}

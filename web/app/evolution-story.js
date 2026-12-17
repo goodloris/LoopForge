@@ -7,7 +7,10 @@ function evoStoryBrief(value,limit=72){
 }
 function evoStoryProblemText(m,p){
   const row=m.row;
-  const raw=[p?.review?.problem,row?.title,row?.f?.summary,p?.title].find(value=>value?.trim()&&!/^\s*[·•]/.test(value));
+  // A proposal targets the whole finding; with several clusters, one cluster
+  // label would misname it, so use the finding title instead.
+  const rowTitle=p&&row?.f?.clusters?.length>1&&row.f.title?.trim()?row.f.title:row?.title;
+  const raw=[p?.review?.problem,rowTitle,row?.f?.summary,p?.title].find(value=>value?.trim()&&!/^\s*[·•]/.test(value));
   if(!/^agent submitted terminal failure:/i.test(raw?.trim()||''))return evoProblemText(raw);
   const check=evoStoryCurrentIssues(m,p).find(issue=>/^verification\s+.+?\s+command(?:\s|$)/i.test(issue.c.label||''));
   return check?.title||EVO_SIGNALS[row?.c?.kind]||'节点执行失败';
