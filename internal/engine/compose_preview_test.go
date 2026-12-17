@@ -189,6 +189,13 @@ func TestComposePreviewConfigProblem(t *testing.T) {
 // TestComposePreviewEgressConfig covers the env-var parsing (off by default,
 // opt-in) and that the settings source carries the host's egress flag.
 func TestComposePreviewEgressConfig(t *testing.T) {
+	// LoadComposePreviewConfig reads the env var, off unless it opts in.
+	for value, want := range map[string]bool{"": false, "off": false, "true": true, " ON ": true} {
+		t.Setenv("AGENTFLOW_COMPOSE_PREVIEW_EGRESS", value)
+		if got := LoadComposePreviewConfig().Egress; got != want {
+			t.Errorf("AGENTFLOW_COMPOSE_PREVIEW_EGRESS=%q: egress = %v", value, got)
+		}
+	}
 	for _, tc := range []struct {
 		value string
 		want  bool

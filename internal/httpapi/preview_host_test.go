@@ -226,6 +226,14 @@ func TestPreviewHostSettingLifecycle(t *testing.T) {
 	if rec := call("ph-admin", h.set, http.MethodPut, "ph-other", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "AGENTFLOW_COMPOSE_PREVIEW_") {
 		t.Fatalf("set under env = %d %s", rec.Code, rec.Body.String())
 	}
+	// The egress switch is locked too; its env counterpart reaches the view.
+	if rec := call("ph-admin", h.setEgress, http.MethodPut, "ph-host", `{"egress":true}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "AGENTFLOW_COMPOSE_PREVIEW_") {
+		t.Fatalf("egress under env = %d %s", rec.Code, rec.Body.String())
+	}
+	eng.SetComposePreview(engine.ComposePreviewConfig{RunnerID: "ph-host", BaseURL: "http://{id}.env.example:8088", Secret: []byte(strings.Repeat("e", 32)), Egress: true})
+	if got := view(call("ph-admin", h.get, http.MethodGet, "", "")); !got.Egress {
+		t.Fatalf("env egress not in view: %+v", got)
+	}
 	if got := selfConfig(hostToken); got["secret"] != strings.Repeat("e", 32) {
 		t.Fatalf("env host self config = %v", got)
 	}

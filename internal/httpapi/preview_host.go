@@ -193,6 +193,8 @@ func (h *previewHostHandlers) set(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成密钥失败"})
 		return
 	}
+	// check only validates the runner, URL template and secret; the public
+	// and egress switches keep their stored values and never come from here.
 	check := engine.ComposePreviewConfig{RunnerID: runner.ID, BaseURL: baseURL, Secret: []byte(secret), Source: engine.ComposePreviewSourceSettings}
 	if problem := check.Problem(); problem != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": problem})

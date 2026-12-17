@@ -804,7 +804,7 @@ function runnerPreviewHostHTML(r){
 function runnerPreviewPublicHTML(host,id){
   const hint=host.public?'任何拿到预览链接的人都能直接打开，不经平台登录':'预览只能从平台的「打开预览」进入（一次性票据）';
   if(!host.canManage)return `<p class="runner-preview-note">${escapeHTML(host.public?'公开访问已开启：'+hint:'公开访问已关闭：'+hint)}</p>`;
-  return `<label class="runner-preview-public" title="${escapeHTML(hint)}"><input type="checkbox" data-preview-public="${id}" ${host.public?'checked':''}> 公开访问 <span class="muted">${escapeHTML(hint)}</span></label>`;
+  return `<label class="runner-preview-switch" title="${escapeHTML(hint)}"><input type="checkbox" data-preview-public="${id}" ${host.public?'checked':''}> 公开访问 <span class="muted">${escapeHTML(hint)}</span></label>`;
 }
 async function setPreviewHostPublic(runnerId,input){
   const on=!!input.checked;
@@ -820,7 +820,7 @@ async function setPreviewHostPublic(runnerId,input){
 function runnerPreviewEgressHTML(host,id){
   const hint=host.egress?'预览环境可访问外网（降低隔离），下次部署生效':'预览环境运行期无出站（默认隔离）';
   if(!host.canManage)return `<p class="runner-preview-note">${escapeHTML(host.egress?'出站访问已开启：'+hint:'出站访问已关闭：'+hint)}</p>`;
-  return `<label class="runner-preview-public" title="${escapeHTML(hint)}"><input type="checkbox" data-preview-egress="${id}" ${host.egress?'checked':''}> 允许出站 <span class="muted">${escapeHTML(hint)}</span></label>`;
+  return `<label class="runner-preview-switch" title="${escapeHTML(hint)}"><input type="checkbox" data-preview-egress="${id}" ${host.egress?'checked':''}> 允许出站 <span class="muted">${escapeHTML(hint)}</span></label>`;
 }
 async function setPreviewHostEgress(runnerId,input){
   const on=!!input.checked;
