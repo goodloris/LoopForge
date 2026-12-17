@@ -187,6 +187,9 @@ export function sampleBootstrap() {
     bots: [{ id: 'bot-1', name: 'Helper', type: 'wecom', enabled: true }],
     businessDomains: [{ id: 'domain-1', name: 'Commerce', description: 'Commerce systems' }],
     gitHttpsHosts: [],
+    // 平台管理 → 功能开关 is off on a fresh platform; the evolution suites
+    // exercise the workbench, so the fixture platform has it turned on.
+    evolutionWorkbenchVisible: true,
   };
 }
 
