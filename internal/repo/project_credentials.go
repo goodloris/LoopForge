@@ -101,6 +101,10 @@ func (row projectCredentialRow) open(box cipher.AEAD) (map[string]string, error)
 }
 
 func (r *ProjectCredentialsRepo) SaveProjectCredential(ctx context.Context, projectID, id string, create bool, input domain.ProjectCredentialInput) (domain.ProjectCredential, error) {
+	input, err := input.WithDotenv()
+	if err != nil {
+		return domain.ProjectCredential{}, err
+	}
 	if err := input.Validate(); err != nil {
 		return domain.ProjectCredential{}, err
 	}
@@ -120,6 +124,10 @@ func (r *ProjectCredentialsRepo) SaveProjectCredential(ctx context.Context, proj
 			}
 			if row.ProjectID != projectID || row.ID != id {
 				return ErrProjectCredentialUnavailable
+			}
+			if row.Kind != input.Kind {
+				// env-file credentials skip the sandbox name check on save.
+				return fmt.Errorf("凭据创建后不能更改类型")
 			}
 			// Replacing every value also lets the owner recover after a key change.
 			if slices.ContainsFunc(input.Fields, func(field domain.ProjectCredentialVariableInput) bool { return field.Value == nil }) {
@@ -144,6 +152,9 @@ func (r *ProjectCredentialsRepo) SaveProjectCredential(ctx context.Context, proj
 			}
 			if value == "" || strings.ContainsRune(value, 0) {
 				return fmt.Errorf("请填写有效的 %s 值", field.Name)
+			}
+			if input.Kind == domain.ProjectCredentialEnvFile && strings.ContainsAny(value, "\r\n") {
+				return fmt.Errorf("环境变量文件的 %s 值不能换行，多行内容请先 base64 编码", field.Name)
 			}
 			size += len(field.Name) + len(value) + 2
 			if size > domain.ProjectCredentialEnvLimit {
@@ -259,6 +270,10 @@ func projectCredentialMetadata(rows []projectCredentialRow) ([]domain.ProjectCre
 		}
 		for _, name := range item.Variables {
 			if err := domain.ValidateProjectCredentialVariable(name); err != nil {
+				if item.Kind == domain.ProjectCredentialEnvFile {
+					// Saved with preview-only rules; not usable in a sandbox.
+					return nil, nil, fmt.Errorf("凭据「%s」不能用于沙箱：%v", item.Name, err)
+				}
 				return nil, nil, err
 			}
 			key := strings.ToUpper(name)
@@ -326,4 +341,57 @@ func projectCredentialEnvironment(rows []projectCredentialRow) (map[string]strin
 		return nil, fmt.Errorf("凭据变量合计不能超过 64 KiB")
 	}
 	return env, nil
+}
+
+// ProjectCredential returns one credential's metadata, disabled or not.
+func (r *ProjectCredentialsRepo) ProjectCredential(ctx context.Context, projectID, id string) (domain.ProjectCredential, bool, error) {
+	if projectID == "" || id == "" {
+		return domain.ProjectCredential{}, false, nil
+	}
+	var row projectCredentialRow
+	err := r.DB.WithContext(ctx).Omit("ciphertext").Where("project_id = ? AND id = ?", projectID, id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (row.ProjectID != projectID || row.ID != id)) {
+		return domain.ProjectCredential{}, false, nil
+	}
+	if err != nil {
+		return domain.ProjectCredential{}, false, err
+	}
+	item, err := row.metadata()
+	return item, err == nil, err
+}
+
+// ResolvePreviewCredentialEnv decrypts the one credential selected for a
+// compose preview. Unlike the sandbox resolution, sandbox reserved names are
+// allowed; only the platform's preview variables are refused.
+func (r *ProjectCredentialsRepo) ResolvePreviewCredentialEnv(ctx context.Context, projectID, id string) (map[string]string, domain.ProjectCredential, error) {
+	rows, err := r.selectedProjectCredentials(ctx, projectID, []string{id}, true)
+	if err != nil {
+		return nil, domain.ProjectCredential{}, err
+	}
+	item, err := rows[0].metadata()
+	if err != nil {
+		return nil, domain.ProjectCredential{}, err
+	}
+	box, err := projectCredentialCipher()
+	if err != nil {
+		return nil, item, err
+	}
+	values, err := rows[0].open(box)
+	if err != nil {
+		return nil, item, err
+	}
+	size := 0
+	for name, value := range values {
+		if err := domain.ValidatePreviewCredentialVariable(name); err != nil {
+			return nil, item, err
+		}
+		if strings.ContainsAny(value, "\r\n\x00") {
+			return nil, item, fmt.Errorf("凭据「%s」的 %s 值含换行，不能写入预览环境变量文件", item.Name, name)
+		}
+		size += len(name) + len(value) + 2
+	}
+	if size > domain.ProjectCredentialEnvLimit {
+		return nil, item, fmt.Errorf("凭据变量合计不能超过 64 KiB")
+	}
+	return values, item, nil
 }

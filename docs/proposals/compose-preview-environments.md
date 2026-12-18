@@ -113,3 +113,153 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 - 立即轮换（`POST .../rotate-secret?immediate=1` 或 body `{"immediate":true}`，页面「密钥疑似泄露，立即失效」）：不保留旧密钥；`/runners/self/preview-config` 返回 `grace:false`，runner 换钥时不给旧 cookie 宽限。runner 同步前（最长约一次心跳）签票据返回 503。
 - runner 沿用非自管 `lf-caddy` 时校验其 `/etc/caddy/routes` 挂载源等于 `<root>/caddy/routes`，不一致报错退出。
 - 平台管理员在执行机器页也能看到并管理他人绑定的预览主机（其余控件只读）；非管理员看不到边缘错误文本。
+
+## 10. 项目凭据注入（一期已实施）
+
+目标：配置不进仓库。用户在发布预览时选一份项目凭据，runner 把它写成 env 文件注入预览的容器，同时作为 compose 插值变量。本期只覆盖对话发布（面板与 Main Bot），LOOP「部署预览环境」节点放二期（§10.11）。
+
+### 10.1 原则
+
+- **单选。** 一个预览最多注入一份凭据，用户只管理一份。
+- **用哪份由用户决定。** 选择保存在对话上，只有对话发起人能改；Main Bot 只能使用已选的那份，不能更换，也没有写入选择的工具。这与对话绑定沙箱凭据（`PUT /api/assistant/sessions/:id/project-credentials` 不在 MCP 清单里）一致。
+- **明文不入库、不进任务。** 任务只带凭据 ID，runner 领取时由控制面解析，值不写入 runner task。
+- **边界说明。** 预览运行的是工作分支的代码，能改分支的人（包括 agent）都能间接读到注入的值；能在预览主机上 `docker inspect` 的人能看到所有容器的环境。选择器上固定提示「只选择给预览准备的测试凭据」。
+
+### 10.2 凭据类型 `env-file`
+
+新增 `ProjectCredentialEnvFile = "env-file"`，表示一整份 dotenv。类型描述的是形状，沙箱同样可以使用。
+
+- 变量数不设上限，只受 `ProjectCredentialEnvLimit`（64 KiB，变量名加值合计）限制。
+- 创建时粘贴 dotenv 文本，后端解析成变量；之后编辑页列出变量名，值只写不回显：可逐个修改、新增、删除，也可整份重新粘贴覆盖。不提供下载或部分回显，保持凭据只写的约定。
+- dotenv 解析规则（与 Compose 的 dotenv 写法兼容的子集，不做变量替换）：
+  - 每行一条 `KEY=VALUE`；空行和以 `#` 开头的行忽略；允许 `export ` 前缀；`KEY` 两侧空白去掉；值取第一个 `=` 之后的全部内容。
+  - 无引号的值：去掉两端空白，` #`（空白后跟 `#`）及之后视为行内注释。
+  - 单引号值：去掉引号，内容原样。双引号值：去掉引号，只处理 `\"` 与 `\\` 两种转义。
+  - `${X}`、`$X` 一律按字面保存，不展开。
+  - 同名变量重复、行无法解析时整份拒绝，并指出行号。
+- 变量名只校验语法（`^[A-Za-z_][A-Za-z0-9_]{0,127}$`），不套用沙箱保留名单；`LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD` 由平台占用，拒绝。
+- 值为单行，不能含换行或 NUL；多行内容（PEM 等）先 base64。
+- 沙箱保留名改在**绑定沙箱时**检查：`env-file` 凭据被选为对话或 LOOP 的沙箱凭据时，含保留名（`ValidateProjectCredentialVariable`）则拒绝绑定并指出变量。解析侧同理：沙箱路径的 `projectCredentialEnvironment` 保持现有校验，预览路径用只校验语法与平台占用名的版本（§10.7）。
+- 存储沿用 `project_credentials`：值加密后存 map，`Variables` 存变量名列表。
+
+### 10.3 选择与授权
+
+- 选择保存在对话上：`assistant_sessions.preview_credential_id`，空表示不注入。新对话默认不注入。
+- 只有对话发起人能修改（`AssistantSession(user.ID, id)` 已按发起人取会话）。条件：`sessionSupportsProjectCredentials(session)`、会话属于某个项目、`use, _ := domain.ProjectCredentialAccess(project, 发起人, ...)` 为真、凭据属于该项目且未停用。
+- 写入只走专用 setter（与 `SetAssistantSessionProjectCredentials` 同样经 `updateAssistantWorkspaceSettings`）。通用会话保存（`AssistantRepo` 保存会话的路径，现有代码在那里保留 `ProjectCredentialIDs = old.ProjectCredentialIDs`）同样保留 `PreviewCredentialID = old.PreviewCredentialID`，客户端保存会话不能改它。
+- 会话的 `ProjectID` 变化时清空 `preview_credential_id`。发布时也再校验一次凭据属于会话当前的项目。
+- 发布时（`deployConversation`）读取会话上的选择。请求人可以不是发起人（项目写权限即可发布），此时沿用发起人的选择，但按**请求人**的使用权校验；无权时整次发布返回 403「你无权使用本对话选定的预览凭据『X』」。环境记录 `deployed_by` 写请求人，卡片上可见。
+- Main Bot 调用 `preview_envs_deploy` 与面板发布走同一路径，没有凭据参数。
+
+### 10.4 数据与迁移
+
+| 位置 | 新增 | 说明 |
+| --- | --- | --- |
+| `assistant_sessions` | `preview_credential_id` VARCHAR(64) 默认 `''` | 对话的预览凭据选择 |
+| `preview_environments` | `credential_id` VARCHAR(64) 默认 `''`、`deployed_by` BIGINT 默认 0 | 本次部署注入的凭据与发起人。`ClaimPreviewEnvironmentDeploy` 现有的 UPDATE 已写 `claim_nonce`、`branch` 等列，两列加进同一条语句，与 nonce 原子写入；对话与 LOOP 两条路径都经 `claimComposePreview` 调用它 |
+| `runners.preview_host`（JSON） | `RunnerPreviewHost.EnvFileRaw bool` | 能力探测结果（§10.8），存在现有 JSON 列里，不需要迁移 |
+| `domain` | `RunnerVersionPreviewCredentials = "0.17.1"` | 当前最高为 `RunnerVersionUpstreamV045Sync = "0.17.0"`；实施时若已有更高版本则顺延 |
+
+`project_credentials.kind` 接受新值 `env-file`，不改表结构。迁移 `migrations/071_preview_credentials.sql` 与 `migrations/postgres/071_preview_credentials.sql`，AutoMigrate 也会补列。
+
+### 10.5 HTTP API
+
+| 接口 | 变更 |
+| --- | --- |
+| `PUT /api/assistant/sessions/:id/preview-credential` | 新增，挂在 `assistantHandlers`。`{"credentialId": "..."}`，空串清除。仅对话发起人；校验见 §10.3。不进 MCP 清单 |
+| `POST /api/assistant/sessions/:id/preview-envs` | 请求体不变；按 §10.3 读取并校验会话选择 |
+| `GET /api/assistant/sessions/:id/preview-envs` | 顶层增加 `previewCredential: {id, name, kind, variables} \| null`；每个环境增加 `credential: {id, name, variables} \| null`（凭据已删除时 `name` 为「已删除的凭据」）、`deployedBy: {id, name}`、`credentialStale: bool` |
+| `GET /api/runs/:id/preview-envs`、`GET /api/issues/:id/preview-envs` | 每个环境增加 `credential`、`deployedBy`、`credentialStale` |
+| `POST/PUT /api/projects/:id/credentials` | 接受 `kind: "env-file"`；`fields` 不限个数，另可传 `dotenv` 文本整份覆盖 |
+
+`credentialStale` 为真的情况：会话选择与环境的 `credential_id` 不同，或凭据 `UpdatedAt` 晚于环境 `deployed_at`。所有接口都不返回凭据值。OpenAPI 同步更新。
+
+### 10.6 对话能力（Main Bot）
+
+- `preview_envs_deploy` 描述补充：发布时注入对话选定的预览凭据（可能没有）；凭据变量会进入容器的环境，并可在 compose 中用 `${VAR}` 插值，必需变量写 `${VAR:?缺少 VAR}`；不要把值写进仓库、日志或页面；用户要换凭据时，请他在「预览」面板切换。
+- `preview_envs_list` 返回 `previewCredential` 与每个环境的 `credential` 元数据，agent 据此写对变量名、判断是否需要 `x-loopool-preview.credentials`。
+- 系统提示：现有 `sessionProjectCredentialContext` 只描述沙箱凭据（`ProjectCredentialIDs`）。在它旁边新增一行独立的「预览凭据：X，变量 A、B、…（共 N 个，只注入预览容器，不在工作区进程环境里）」，按同样的 observation 方式在选择或凭据变化时提示 agent。变量多时只列前 50 个。
+
+### 10.7 下发与领取
+
+控制面：
+
+- `completeComposePreview`（`internal/engine/compose_preview.go`，构造 `preview_deploy` 任务处）把环境的 `credential_id` 放进 `task.ProjectCredentialIDs`（单元素）。`Preview.Env` 仍只放 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`。
+- 领取循环（`internal/httpapi/runners.go`，`ClaimRunnerTask` 之后）现在在 `task.Sandbox == nil` 时直接返回，预览任务都走这条。新分支放在这个提前返回**之前**：`task.Action == preview_deploy && len(task.ProjectCredentialIDs) > 0` 时调用新增的 `Engine.ResolvePreviewCredentialEnv(ctx, task, runner)`（与现有 `Engine.ResolveRunProjectCredentialEnv` 同层），结果填入不入库的 `task.ProjectCredentialEnv`，同时填入不入库的 `task.ProjectCredentialKind`（供 runner 选择脱敏规则）。失败时与现有分支一样 `CompleteRunnerTask(..., RunnerTaskFailed, ...)` 后 `continue`。校验：
+  1. 按 `task.Preview.EnvID` 取环境，状态为 `deploying`，`runner_id == runner.ID`，`credential_id` 与任务一致；
+  2. 用 `deployed_by` 复核 `use, _ := domain.ProjectCredentialAccess(...)`；
+  3. 凭据存在、属于环境的项目、未停用；
+  4. runner 版本不低于 `RunnerVersionPreviewCredentials`，且心跳 `previewHost.envFileRaw` 为真（§10.8）；
+  5. 只校验变量名语法与平台占用名。
+  错误信息要能直接看懂，例如「凭据『北包包』已停用」「本次发布选定的凭据已删除，请在预览面板重新选择」「发布人 X 已无权使用项目凭据」「执行机器需升级至 0.17.1」。
+
+### 10.8 runner 注入
+
+`previewDeploy` 中的顺序：
+
+1. **插值变量先就位。** 计算 `env := previewComposeEnv(...)` 时（在 `docker compose config` 之前）就把凭据合并进 `extra`，顺序为凭据、`spec.Env`、`LF_PREVIEW_ID`，平台变量最后写入。这样 `config` 校验和 `up` 看到的插值结果一致。插值不会二次展开值里的 `$`（本机 Compose v5.5.1 实测：`A='pa$$wo$rd${HOME}'` 经 `${A}` 插值后原样保留）。
+2. **元数据。** `validatePreviewCompose` 读取 `x-loopool-preview.credentials`（可选，服务名列表）。不写时注入所有服务；写了不存在的服务名按校验失败处理，和其他校验错误一起报告。用途是避开变量与镜像自身配置冲突（如 `PORT`、`PGDATA` 进了不该进的容器）。
+3. **写文件。** 校验通过后写 `<root>/previews/<envId>/secrets/preview.env`，目录 0700、文件 0600，位于 `src/` 之外（不受 `git clean -ffdx` 影响，仓库无法引用）。每行 `KEY=VALUE`，按变量名排序。compose 由 runner 在预览主机上直接执行，绝对路径可以解析。
+4. **override。** `previewComposeOverride` 给目标服务追加 `env_file: [{path: <绝对路径>, required: true, format: raw}]`。`raw` 让值原样进入容器，不解析 `$` 与引号（本机 Compose v5.5.1 实测：`A=x$y"q` 原样保留）。compose 合并多个文件时 `env_file` 是追加的：仓库已声明的 `env_file` 在前，凭据文件在后，同名变量以凭据为准。
+5. **优先级约定。** compose 中 `environment:` 优先于任何 `env_file`。想让凭据覆盖默认值写 `FOO: ${FOO:-bar}`；只靠凭据提供的变量不要写进 `environment:`。写进 `.loopool/preview/README.md`。
+6. **删除文件。** 创建 `secrets/` 后立即 `defer` 删除，任何返回路径（包括提前失败）都会执行，晚于 `previewContainerReport`。容器重启用 Docker 保存的配置，teardown 只用 `-p`（`preview_env.go` 的 `down`），都不需要该文件。
+7. **变更检测。** `previewState` 增加 `EnvDigest`：未选凭据时为空串；选了凭据时为 `HMAC-SHA256(预览密钥, 排序后的 KEY=VALUE + 目标服务列表)`，只存摘要。`previewDeployUnchanged` 一并比较：旧 `state.json` 没有该字段，读作空串，与未选凭据的部署一致，不会引发多余重建。换凭据、改值或改服务列表都会执行 `up`，compose 按配置哈希重建对应容器。轮换预览密钥会让下一次同 SHA 的发布不再 no-op，多一次 `up`，可以接受。
+8. **脱敏。** runner 上报的所有文本（`Error`、`LogsTail`，包括 `docker compose config` 失败、校验失败、`up` 输出末尾）都先用凭据值替换为 `[redacted]`，复用 `projectCredentialRedactor`；`state.json` 不含错误文本。`task.ProjectCredentialKind == env-file` 时只脱敏长度至少 6 的值（短值如 `1`、`dev` 视为普通配置，避免日志无法阅读），实现为传给 redactor 前先过滤 map；其他类型保持现状。控制面 `redactPreviewPassword` 保留。
+9. **能力探测。** runner 以 `--preview-host` 启动时，对一个临时 compose 文件执行 `docker compose config` 验证 `env_file.format: raw` 可用，结果经心跳 `previewHost.envFileRaw` 上报。不可用时，选了凭据的部署在领取时失败，提示升级 Docker Compose；不退回默认格式。未选凭据的部署不受影响。
+
+### 10.9 Studio（`PreviewEnvsPanel.jsx`、凭据管理页）
+
+- 面板工具栏：「发布预览」旁加单选下拉「凭据：北包包 ▾」，选项为「不注入凭据」与项目内可用凭据（显示变量数，停用的置灰），切换即调用 `PUT .../preview-credential` 保存。仅对话发起人可改，其他人只读显示当前选择。会话不属于项目时不显示；项目没有凭据时下拉里只有「去凭据管理」。
+- 下拉底部固定提示「只选择给预览准备的测试凭据」；预览主机关闭出站且已选凭据时，再提示「出站关闭时，容器无法访问外部服务」。
+- 环境卡片增加「凭据：北包包 · 由 X 发布」一行；`credentialStale` 时显示「凭据已变更，重新发布后生效」。
+- 凭据管理页：类型增加「环境变量文件」，编辑区为 dotenv 文本框（新建或整份覆盖，解析错误指出行号）加变量名列表（逐个修改、删除），右侧预览显示变量总数与前若干个变量名。说明区注明「短于 6 个字符的值不会在日志中脱敏」。
+
+### 10.10 边界与失败
+
+| 场景 | 行为 |
+| --- | --- |
+| 切换凭据、改为不注入、轮换凭据值 | 不自动重新部署，卡片提示重新发布 |
+| 发布后、runner 领取前，发起人切换了选择 | 本次部署按 claim 时写入环境的 `credential_id` 执行，卡片随后显示「凭据已变更」 |
+| 凭据被删除或停用 | 已运行的环境不受影响；下次部署在领取时失败并给出提示 |
+| 发布人失去项目权限 | 已运行的环境保留到销毁；重新部署由有权限的人发起 |
+| 会话改挂到别的项目 | 清空预览凭据选择 |
+| 变量合计超过 64 KiB | 保存凭据时拒绝 |
+| 更换预览主机 | 迁移流程不变，新主机部署时重新解析 |
+| teardown | 不需要凭据 |
+| LOOP 与对话部署到同一环境（同一需求 × 仓库） | 以最后一次部署为准，卡片显示实际注入的凭据 |
+| 旧 runner、未升级的控制面 | 未选凭据时行为不变；选了凭据而 runner 过旧时领取失败并提示升级 |
+
+### 10.11 二期
+
+- LOOP「部署预览环境」节点：`PreviewContract.CredentialID`，设计器单选，按 run 责任人身份解析（参照 `ResolveRunProjectCredentialEnv`），与沙箱凭据 `WorkflowSnapshot.ProjectCredentialIDs` 相互独立。
+
+### 10.12 实施顺序与测试
+
+1. 凭据类型 `env-file`：domain 校验、dotenv 解析、沙箱绑定时的保留名检查。
+2. 数据层：迁移 071；`AssistantRepo` 的专用 setter、通用保存保留字段、改项目时清空；`PreviewsRepo` 的 `ClaimPreviewEnvironmentDeploy` 写 `credential_id`/`deployed_by`。
+3. 控制面：`PUT .../preview-credential`、发布校验、`ResolvePreviewCredentialEnv`、领取分支、版本与能力门槛、列表字段。
+4. runner：插值合并、元数据 `credentials`、env 文件与 override、`defer` 删除、`EnvDigest`、脱敏、能力探测。
+5. 对话：工具描述、系统提示。
+6. Studio：面板下拉与卡片、凭据管理页。
+7. 测试：
+   - 非发起人不能改选择；客户端保存会话不能改 `preview_credential_id`；改项目后选择被清空；
+   - 无使用权的请求人发布返回 403；发布后移出项目，领取失败；
+   - runner task 入库内容不含凭据值（参照 `internal/repo/preview_envs_test.go` 的入库往返测试）；
+   - 凭据不能覆盖 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`；
+   - override 的 `env_file` 只加在目标服务上；`format: raw` 值原样进入容器；仓库已有 `env_file` 时同名变量以凭据为准（`preview_docker_test.go` 集成测试）；
+   - 换凭据或改值后同一 SHA 会重新部署；旧 `state.json` 在未选凭据时仍是 no-op；部署结束（含失败）后 `secrets/` 不存在；
+   - `config` 失败、校验失败、`up` 失败三条路径上报的文本都已脱敏；长度 ≥ 6 的值被脱敏，短值保留；
+   - dotenv 解析：`export`、行内注释、单双引号、`$` 字面量、重复键与错误行号；
+   - `env-file` 凭据含 `PATH` 时可用于预览、绑定沙箱时被拒绝。
+
+### 10.13 实施记录（与上文的差异）
+
+- **插值过滤。** 凭据变量进入 compose 进程环境前，去掉会改变 docker/compose 自身行为的名字：`PATH`、`HOME`、`USER`、`TMPDIR`、`XDG_RUNTIME_DIR` 与 `DOCKER_*`、`COMPOSE_*`、`BUILDKIT_*`、`BUILDX_*`。这些变量仍写进 env 文件、进入容器。
+- **平台变量双重保护。** 控制面保存与解析时拒绝 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`；runner 另在写 env 文件前去掉它们，旧数据也不会把伪造值带进容器。
+- **摘要密钥。** `EnvDigest` 用预览主机本地的 `<root>/env-digest.key`（首次部署时生成，0600）做 HMAC，不用预览密钥：轮换密钥不会让同 SHA 发布失去 no-op，手工配置、没有平台密钥的主机也能用。摘要只算 `KEY=VALUE`：注入服务列表来自该 SHA 的 compose 文件，SHA 不变它就不变。
+- **能力门槛。** `--preview-host` 的主机由心跳 `previewHost.envFileRaw` 判断，控制面在发布和领取时拒绝；手工配置的主机不上报该字段，由 runner 在部署时自行探测并失败说明。
+- **错误码。** 发布时凭据已删除或停用返回 409，请求人无使用权返回 403，两者都带 `code: preview_credential`。
+- **系统提示。** 预览凭据说明每轮都附一行（名称与变量名），不走沙箱凭据的 observation 对比：它只能在面板里改，每轮重述最简单。
+- **发布人字段。** §10.5 的 `deployedBy: {id, name}` 实现为平铺的 `deployedById`、`deployedByName`。
+- **编辑 env-file 凭据。** 编辑时粘贴 dotenv 会替换全部变量与值；不粘贴则逐个修改、新增、删除变量。
+- **测试。** `internal/domain/project_credential_envfile_test.go`（dotenv 解析、类型校验、版本门槛）、`internal/httpapi/preview_env_credentials_test.go`（选择权限、会话保存保留、改项目清空、发布校验、领取解析与失败分支、任务入库不含值、沙箱绑定拒绝保留名）、`internal/runner/preview_credentials_test.go`（插值合并、env 文件权限与清理、脱敏门槛、服务列表校验、override、摘要、本机 Compose 合并结果）、`preview_docker_test.go` 集成测试（真实容器里的值、同凭据 no-op、部署后无 env 文件）、`chatbot/tests/preview-envs-panel.test.jsx`（下拉选择、只读、卡片与过期提示）。

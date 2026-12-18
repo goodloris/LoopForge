@@ -138,11 +138,11 @@ func exercisePreviewDocker(t *testing.T, d *Daemon, envID, port, secret, repo, s
 	inv := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{{CloneURL: repo, Ref: "main"}}}
 	host := envID + ".preview.test"
 	spec := domain.RunnerPreviewSpec{EnvID: envID, Host: host, Ref: "main", SHA: sha}
-	result, err := d.previewDeploy(ctx, inv, spec)
+	result, err := d.previewDeploy(ctx, inv, spec, previewCredential{})
 	if err != nil || result.Status != domain.PreviewEnvReady {
 		t.Fatalf("deploy: %+v %v", result, err)
 	}
-	if again, err := d.previewDeploy(ctx, inv, spec); err != nil || again.Seconds != 0 || again.LogsTail != "" {
+	if again, err := d.previewDeploy(ctx, inv, spec, previewCredential{}); err != nil || again.Seconds != 0 || again.LogsTail != "" {
 		t.Fatalf("same-SHA redeploy is not a no-op: %+v %v", again, err)
 	}
 
@@ -182,6 +182,27 @@ func exercisePreviewDocker(t *testing.T, d *Daemon, envID, port, secret, repo, s
 	}
 	if resp, body := get("/", resp.Cookies()[0].Value); resp.StatusCode != http.StatusOK || !strings.Contains(body, "nginx") {
 		t.Fatalf("with cookie: %d %q", resp.StatusCode, body)
+	}
+
+	// A preview credential: same SHA redeploys, the value reaches the
+	// container literally, platform variables win and no env file is left.
+	cred := previewCredential{kind: domain.ProjectCredentialEnvFile, env: map[string]string{"API_KEY": `sk-it$"secret`, "LF_PREVIEW_ID": "spoof"}}
+	withCred, err := d.previewDeploy(ctx, inv, spec, cred)
+	if err != nil || withCred.Status != domain.PreviewEnvReady || withCred.Seconds == 0 && withCred.LogsTail == "" {
+		t.Fatalf("credential redeploy: %+v %v", withCred, err)
+	}
+	if strings.Contains(withCred.LogsTail, "sk-it") {
+		t.Fatalf("credential value in logs: %s", withCred.LogsTail)
+	}
+	webEnv := docker(t, "inspect", "-f", "{{json .Config.Env}}", strings.TrimSpace(docker(t, "ps", "-q", "--filter", "label=com.docker.compose.project="+previewProject(envID), "--filter", "label=com.docker.compose.service=web")))
+	if !strings.Contains(webEnv, `"API_KEY=sk-it$\"secret"`) || strings.Contains(webEnv, "spoof") {
+		t.Fatalf("container env = %s", webEnv)
+	}
+	if _, err := os.Stat(filepath.Join(d.previewDir(envID), "secrets")); !os.IsNotExist(err) {
+		t.Fatalf("credential env file left after deploy: %v", err)
+	}
+	if again, err := d.previewDeploy(ctx, inv, spec, cred); err != nil || again.Seconds != 0 || again.LogsTail != "" {
+		t.Fatalf("same credential redeploy is not a no-op: %+v %v", again, err)
 	}
 
 	if ids, err := previewImageIDs(ctx, envID); err != nil || len(ids) != 1 {

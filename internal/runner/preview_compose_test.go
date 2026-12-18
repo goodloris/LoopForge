@@ -34,7 +34,7 @@ func TestValidatePreviewComposeAcceptsMerchantHub(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
-	want := previewComposeTarget{Service: "web", Port: 8080, Services: []string{"seed", "web"}, Built: []string{"seed", "web"}, Volumes: []string{"data"}}
+	want := previewComposeTarget{Service: "web", Port: 8080, Services: []string{"seed", "web"}, Built: []string{"seed", "web"}, Volumes: []string{"data"}, Credentials: []string{"seed", "web"}}
 	if !reflect.DeepEqual(target, want) {
 		t.Fatalf("target = %+v, want %+v", target, want)
 	}
@@ -207,7 +207,7 @@ func minimalPreviewConfig(t *testing.T) map[string]any {
 
 func TestPreviewComposeOverride(t *testing.T) {
 	target := previewComposeTarget{Service: "web", Port: 8080, Services: []string{"seed", "web", "worker"}, Built: []string{"web"}, Networks: []string{"backend"}, Volumes: []string{"data"}}
-	raw, err := previewComposeOverride("pe-0123456789", target, false)
+	raw, err := previewComposeOverride("pe-0123456789", target, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestPreviewComposeOverride(t *testing.T) {
 // network and every service limit untouched.
 func TestPreviewComposeOverrideEgress(t *testing.T) {
 	target := previewComposeTarget{Service: "web", Port: 8080, Services: []string{"web"}, Networks: []string{"backend"}}
-	raw, err := previewComposeOverride("pe-0123456789", target, true)
+	raw, err := previewComposeOverride("pe-0123456789", target, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestPreviewComposeOverrideEgress(t *testing.T) {
 		t.Fatalf("egress on: edge network changed: %v", edge)
 	}
 	// Default (egress off) must keep internal: true.
-	off, err := previewComposeOverride("pe-0123456789", target, false)
+	off, err := previewComposeOverride("pe-0123456789", target, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,17 +285,17 @@ func TestPreviewComposeOverrideEgress(t *testing.T) {
 func TestPreviewDeployUnchangedEgress(t *testing.T) {
 	ready := previewState{Status: domain.PreviewEnvReady, SHA: "abc", Host: "h"}
 	spec := domain.RunnerPreviewSpec{SHA: "abc", Host: "h"}
-	if !previewDeployUnchanged(ready, spec) {
+	if !previewDeployUnchanged(ready, spec, "") {
 		t.Fatal("same SHA, host and egress should be a no-op")
 	}
 	on := spec
 	on.AllowEgress = true
-	if previewDeployUnchanged(ready, on) {
+	if previewDeployUnchanged(ready, on, "") {
 		t.Fatal("egress turned on must redeploy")
 	}
 	readyOn := ready
 	readyOn.AllowEgress = true
-	if previewDeployUnchanged(readyOn, spec) {
+	if previewDeployUnchanged(readyOn, spec, "") {
 		t.Fatal("egress turned off must redeploy")
 	}
 	// A state file written before the switch existed has no allowEgress:
@@ -304,7 +304,7 @@ func TestPreviewDeployUnchangedEgress(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"status":"ready","sha":"abc","host":"h"}`), &old); err != nil {
 		t.Fatal(err)
 	}
-	if !previewDeployUnchanged(old, spec) || previewDeployUnchanged(old, on) {
+	if !previewDeployUnchanged(old, spec, "") || previewDeployUnchanged(old, on, "") {
 		t.Fatal("legacy state file should read as egress off")
 	}
 }

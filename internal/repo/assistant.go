@@ -474,6 +474,7 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		v.SandboxProfileID = old.SandboxProfileID
 		v.ProjectCredentialObservations = mergeAssistantCredentialObservations(old, v)
 		v.ProjectCredentialIDs = old.ProjectCredentialIDs
+		v.PreviewCredentialID = old.PreviewCredentialID
 		if v.WorkspaceRunID == "" {
 			v.WorkspaceRunID = old.WorkspaceRunID
 		}
@@ -501,6 +502,7 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		}
 	} else {
 		v.OwnWorkspaceRunIDs = nil
+		v.PreviewCredentialID = ""
 		if v.CreatedAt.IsZero() {
 			v.CreatedAt = now
 		}
@@ -514,6 +516,10 @@ func (r *AssistantRepo) putAssistantSession(userID int64, v domain.AssistantSess
 		} else {
 			v.Source = domain.AssistantSourceChat
 		}
+	}
+	// A preview credential belongs to the project it was chosen in.
+	if exists && strings.TrimSpace(old.ProjectID) != strings.TrimSpace(v.ProjectID) {
+		v.PreviewCredentialID = ""
 	}
 	// Admission receipts are server-owned and survive later transcript writes.
 	v.RecentClientRequestIDs = old.RecentClientRequestIDs

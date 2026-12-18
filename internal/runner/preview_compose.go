@@ -41,6 +41,9 @@ type previewComposeTarget struct {
 	Built    []string // services with a build section, sorted
 	Networks []string // top-level networks declared by the repository, sorted
 	Volumes  []string // top-level volumes declared by the repository, sorted
+	// Credentials are the services that get the preview credential's env
+	// file: x-loopool-preview.credentials, or every service without it.
+	Credentials []string
 }
 
 // Allowlists for the parsed output of `docker compose config --format json
@@ -96,6 +99,25 @@ func validatePreviewCompose(cfg map[string]any, within func(string) bool) (previ
 		target.Port = int(port)
 	} else {
 		bad("%s.port must be an integer between 1 and 65535", metaKey)
+	}
+	credentialsSet := false
+	if raw, ok := meta["credentials"]; ok && raw != nil {
+		credentialsSet = true
+		list, isList := raw.([]any)
+		if !isList {
+			bad("%s.credentials must be a list of service names", metaKey)
+		}
+		for _, item := range list {
+			name, _ := item.(string)
+			if _, ok := services[name]; !ok {
+				bad("%s.credentials: %q is not a service", metaKey, name)
+				continue
+			}
+			if !slices.Contains(target.Credentials, name) {
+				target.Credentials = append(target.Credentials, name)
+			}
+		}
+		sort.Strings(target.Credentials)
 	}
 
 	networks := cfgMap(cfg["networks"])
@@ -171,6 +193,9 @@ func validatePreviewCompose(cfg map[string]any, within func(string) bool) (previ
 			}
 		}
 	}
+	if !credentialsSet {
+		target.Credentials = slices.Clone(target.Services)
+	}
 	return target, errs
 }
 
@@ -184,7 +209,11 @@ func validatePreviewCompose(cfg map[string]any, within func(string) bool) (previ
 // default and repository networks are internal, so the preview has no route
 // out; when on they are not internal, so containers reach the internet (and
 // the host gateway). The edge network is always separate and inbound-only.
-func previewComposeOverride(envID string, target previewComposeTarget, allowEgress bool) ([]byte, error) {
+//
+// envFile, when set, is the absolute path of the preview credential's env
+// file; it is appended to the env_file of target.Credentials with format: raw,
+// after any env_file the repository declares, so its values win over those.
+func previewComposeOverride(envID string, target previewComposeTarget, allowEgress bool, envFile string) ([]byte, error) {
 	internal := !allowEgress
 	labels := map[string]string{previewLabel: envID}
 	services := map[string]any{}
@@ -205,6 +234,9 @@ func previewComposeOverride(envID string, target previewComposeTarget, allowEgre
 			nets["edge"] = map[string]any{"aliases": []string{previewProject(envID)}}
 		}
 		svc["networks"] = nets
+		if envFile != "" && slices.Contains(target.Credentials, name) {
+			svc["env_file"] = []map[string]any{{"path": envFile, "required": true, "format": "raw"}}
+		}
 		services[name] = svc
 	}
 	// internal: no route out of the preview and no path to host services,

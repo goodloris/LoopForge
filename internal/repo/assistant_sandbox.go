@@ -79,3 +79,24 @@ func (r *AssistantRepo) updateAssistantWorkspaceSettings(userID int64, id string
 		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", encodeAssistantSession(s)).Error
 	})
 }
+
+// SetAssistantSessionPreviewCredential stores the conversation creator's
+// compose preview credential choice; empty clears it. projectID guards
+// against a conversation that moved project since the caller validated.
+func (r *AssistantRepo) SetAssistantSessionPreviewCredential(userID int64, id, projectID, credentialID string) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var row assistantSessionRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", assistantRecordID(id), userID).Take(&row).Error; err != nil {
+			return fmt.Errorf("会话不存在")
+		}
+		s := decodeAssistantSession(row)
+		if s.Shared || s.RunID != "" {
+			return fmt.Errorf("任务会话由 LOOP 发布预览，不能选择预览凭据")
+		}
+		if s.ProjectID != projectID {
+			return ErrProjectCredentialUnavailable
+		}
+		s.PreviewCredentialID = credentialID
+		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", encodeAssistantSession(s)).Error
+	})
+}

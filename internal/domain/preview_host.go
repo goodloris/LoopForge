@@ -37,9 +37,12 @@ type RunnerPreviewHost struct {
 	// PublicAccess is set while the verify listener lets every request
 	// through (the platform's public access switch), so preview URLs open
 	// without a ticket. Runners without the switch never report it.
-	PublicAccess bool      `json:"publicAccess,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	ReportedAt   time.Time `json:"reportedAt,omitempty"`
+	PublicAccess bool `json:"publicAccess,omitempty"`
+	// EnvFileRaw is set when the host's Docker Compose accepts env_file
+	// format: raw, needed to inject a preview credential.
+	EnvFileRaw bool      `json:"envFileRaw,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	ReportedAt time.Time `json:"reportedAt,omitempty"`
 }
 
 // ComposePreviewHost is the platform preview host setting. Secret never

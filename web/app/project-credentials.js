@@ -30,7 +30,17 @@ const projectCredentialKinds = {
       ['变量', 'API_KEY', '输入变量值'],
     ],
   },
+  'env-file': {
+    label: '环境变量文件',
+    icon: 'terminal',
+    fields: [
+      ['变量', 'API_KEY', '输入变量值'],
+    ],
+  },
 };
+
+// projectCredentialEnvFileLimit mirrors the server's 64 KiB total.
+const projectCredentialEnvFileLimit = 64 * 1024;
 
 let projectCredentialsRequest = 0;
 let projectCredentialFieldUid = 0;
@@ -274,6 +284,11 @@ function editProjectCredential(host, projectID, item, onClose) {
               <h3>环境变量与密钥值</h3>
               <p>变量名将注入沙箱环境变量（字母、数字、下划线，不能以数字开头）；保存后密钥只写不回显。</p>
             </div>
+            <div class="project-credential-dotenv" data-dotenv-box hidden>
+              <label class="project-credential-label" for="pc-dotenv-${uid}"><span data-dotenv-label>粘贴 dotenv 内容</span></label>
+              <textarea id="pc-dotenv-${uid}" class="input project-credential-mono" name="dotenv" rows="8" spellcheck="false" autocorrect="off" autocapitalize="none" placeholder="API_KEY=...&#10;DATABASE_URL=postgres://...&#10;# 注释行会被忽略"></textarea>
+              <small class="project-credential-hint" data-dotenv-hint></small>
+            </div>
             <div class="project-credential-fields" data-credential-fields></div>
             <button type="button" class="button ghost small project-credential-add-var" data-add-variable hidden></button>
           </section>
@@ -309,6 +324,10 @@ function editProjectCredential(host, projectID, item, onClose) {
             <span>密钥加密存储且保存后不再回显，命令输出与对话流会自动脱敏为 <code>[redacted]</code></span>
           </li>
           <li>
+            <b>注入预览环境</b>
+            <span>在对话「预览」面板选中后，变量会写成 env 文件注入 Compose 预览的容器，并可在 compose 中用 <code>\${VAR}</code> 插值。「环境变量文件」类型不限变量个数，也可使用沙箱保留名；含保留名时不能再绑定到沙箱。</span>
+          </li>
+          <li>
             <b>变量名规范</b>
             <span>仅支持字母、数字和下划线且不能以数字开头；不可使用 <code>PATH</code> / <code>HOME</code> / <code>GITHUB_TOKEN</code> / <code>AGENTFLOW_*</code> 等沙箱保留名</span>
           </li>
@@ -333,6 +352,8 @@ function editProjectCredential(host, projectID, item, onClose) {
   const previewStatus = host.querySelector('[data-preview-status]');
   const previewDisabledNote = host.querySelector('[data-preview-disabled-note]');
   const kind = () => form.elements.kind.value;
+  const dotenvBox = form.querySelector('[data-dotenv-box]');
+  const dotenvInput = form.elements.dotenv;
   const rows = () => Array.from(fields.querySelectorAll('[data-credential-field]'));
 
   function updateEnvPreview() {
@@ -343,6 +364,18 @@ function editProjectCredential(host, projectID, item, onClose) {
       previewStatus.classList.toggle('is-disabled', isDisabled);
     }
     if (previewDisabledNote) previewDisabledNote.hidden = !isDisabled;
+    if (kind() === 'env-file') {
+      const names = rows().map(row => row.querySelector('[name=env]')?.value.trim()).filter(Boolean);
+      const pasted = (dotenvInput.value || '').split(/\r?\n/)
+        .map(line => line.trim().replace(/^export\s+/, ''))
+        .filter(line => line && !line.startsWith('#') && line.includes('='))
+        .map(line => line.slice(0, line.indexOf('=')).trim());
+      const shown = pasted.length ? pasted : names;
+      previewBox.innerHTML = `<div class="project-credential-preview-row"><span>${escapeHTML(lfT(`共 ${shown.length} 个变量`, `${shown.length} variables`))}${pasted.length ? escapeHTML(lfT('（保存后覆盖全部）', ' (replaces all on save)')) : ''}</span></div>`
+        + shown.slice(0, 20).map(name => `<div class="project-credential-preview-row"><code data-i18n-skip>${escapeHTML(name)}</code><span class="project-credential-preview-eq">=</span><span class="project-credential-preview-val">••••••••</span></div>`).join('')
+        + (shown.length > 20 ? `<div class="project-credential-preview-row is-pending"><span>…</span></div>` : '');
+      return;
+    }
     previewBox.innerHTML = rows().map(row => {
       const typed = row.querySelector('[name=env]')?.value.trim() || '';
       const hint = row.dataset.hint || 'API_KEY';
@@ -357,7 +390,7 @@ function editProjectCredential(host, projectID, item, onClose) {
     const type = kind();
     const addLabel = type === 'aksk' ? '添加 Session Token' : '添加变量';
     add.innerHTML = `${pcIcon('plus', 13)}<span>${escapeHTML(addLabel)}</span>`;
-    add.hidden = !(type === 'custom' && rows().length < 16 || type === 'aksk' && rows().length === 2);
+    add.hidden = !(type === 'custom' && rows().length < 16 || type === 'aksk' && rows().length === 2 || type === 'env-file' && item);
     if (type === 'custom') {
       fields.querySelectorAll('[data-remove-variable]').forEach(button => { button.disabled = rows().length <= 1; });
     }
@@ -368,7 +401,14 @@ function editProjectCredential(host, projectID, item, onClose) {
   function showFields(saved) {
     const type = kind();
     const definition = projectCredentialKinds[type].fields;
-    const initialCount = saved ? saved.length : (type === 'aksk' ? 2 : definition.length);
+    const envFile = type === 'env-file';
+    dotenvBox.hidden = !envFile;
+    dotenvInput.required = envFile && !item;
+    form.querySelector('[data-dotenv-label]').textContent = item ? lfT('整份重新粘贴（可选）', 'Paste the whole file again (optional)') : lfT('粘贴 dotenv 内容', 'Paste dotenv content');
+    form.querySelector('[data-dotenv-hint]').textContent = item
+      ? lfT('留空则逐个编辑下方变量；粘贴后保存会替换全部变量与值。', 'Leave empty to edit the variables below; pasting replaces every variable and value on save.')
+      : lfT('每行 KEY=VALUE，支持 export 前缀、# 注释与引号，$ 按字面保存；值不能换行（多行内容请先 base64），合计不超过 64 KiB。短于 6 个字符的值不会在日志中脱敏。', 'One KEY=VALUE per line; export prefixes, # comments and quotes are accepted, $ is literal; values are single line (base64 multi-line content), 64 KiB in total. Values shorter than 6 characters are not redacted in logs.');
+    const initialCount = saved ? saved.length : (envFile ? 0 : type === 'aksk' ? 2 : definition.length);
     const items = saved || Array.from({ length: initialCount }, (_, i) => '');
     fields.innerHTML = items.map((savedName, i) => {
       const spec = definition[i] || definition[0] || ['变量', 'API_KEY', '输入变量值'];
@@ -378,7 +418,7 @@ function editProjectCredential(host, projectID, item, onClose) {
         spec[2],
         savedName,
         !!saved,
-        type === 'custom' || i === 2 && type === 'aksk',
+        type === 'custom' || envFile || i === 2 && type === 'aksk',
       );
     }).join('');
     pcHydrate(fields);
@@ -389,7 +429,7 @@ function editProjectCredential(host, projectID, item, onClose) {
   form.elements.kind.onchange = () => showFields();
 
   add.onclick = () => {
-    const spec = kind() === 'aksk' ? projectCredentialKinds.aksk.fields[2] : projectCredentialKinds.custom.fields[0];
+    const spec = kind() === 'aksk' ? projectCredentialKinds.aksk.fields[2] : projectCredentialKinds[kind()].fields[0];
     fields.insertAdjacentHTML('beforeend', credentialVariableInput(spec[0], spec[1], spec[2], '', false, true));
     pcHydrate(fields);
     syncFieldActions();
@@ -439,7 +479,7 @@ function editProjectCredential(host, projectID, item, onClose) {
     const el = event.target;
     el?.setCustomValidity?.('');
     pcSyncFieldValidity(el);
-    if (el?.name === 'env') updateEnvPreview();
+    if (el?.name === 'env' || el?.name === 'dotenv') updateEnvPreview();
   });
 
   form.addEventListener('change', event => {
@@ -477,17 +517,26 @@ function editProjectCredential(host, projectID, item, onClose) {
     if (submit.disabled) return;
     submit.disabled = true;
     errorLabel.hidden = true;
+    const dotenv = kind() === 'env-file' ? dotenvInput.value : '';
+    // The text also holds comments, quotes and export prefixes; the server
+    // enforces 64 KiB on the parsed names and values.
+    if (dotenv.trim() && new Blob([dotenv]).size > projectCredentialEnvFileLimit * 2) {
+      showError(new Error(lfT('dotenv 内容过大，合计不能超过 64 KiB', 'The dotenv content is too large (64 KiB in total)')));
+      submit.disabled = false;
+      return;
+    }
     const input = {
       name: form.elements.name.value.trim(),
       kind: kind(),
       disabled: form.elements.disabled.checked,
-      fields: rows().map(row => {
+      ...(dotenv.trim() ? { dotenv, fields: [] } : {}),
+    };
+    if (!dotenv.trim()) input.fields = rows().map(row => {
         const name = row.querySelector('[name=env]').value.trim();
         const value = row.querySelector('[name=secretValue]').value;
         const previousName = row.dataset.original;
         return { name, ...(previousName ? { previousName } : {}), ...(value || !previousName ? { value } : {}) };
-      }),
-    };
+      });
     try {
       await api(endpoint, { method: item ? 'PUT' : 'POST', body: JSON.stringify(input), silent: true });
       if (form.isConnected) onClose();

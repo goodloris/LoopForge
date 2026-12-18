@@ -241,7 +241,7 @@ services:
 	defer d.previewTeardown(ctx, envID)
 	inv := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{{CloneURL: repo, Ref: "main"}}}
 	spec := domain.RunnerPreviewSpec{EnvID: envID, Host: envID + ".preview.test", Ref: "main", SHA: sha}
-	if result, err := d.previewDeploy(ctx, inv, spec); err != nil || result.Status != domain.PreviewEnvReady {
+	if result, err := d.previewDeploy(ctx, inv, spec, previewCredential{}); err != nil || result.Status != domain.PreviewEnvReady {
 		t.Fatalf("deploy with egress off: %+v %v", result, err)
 	}
 	appResolvesDB := func() bool {
@@ -255,7 +255,7 @@ services:
 	base := d.previewDir(envID)
 	composeFile := filepath.Join(base, "src", ".loopool", "preview", "compose.yaml")
 	overrideFile := filepath.Join(base, "override.yaml")
-	override, err := previewComposeOverride(envID, previewComposeTarget{Service: "app", Port: 8080, Services: []string{"app", "db"}}, true)
+	override, err := previewComposeOverride(envID, previewComposeTarget{Service: "app", Port: 8080, Services: []string{"app", "db"}}, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ services:
 
 	// The fix: the runner sees the switch change and recreates.
 	spec.AllowEgress = true
-	if result, err := d.previewDeploy(ctx, inv, spec); err != nil || result.Status != domain.PreviewEnvReady {
+	if result, err := d.previewDeploy(ctx, inv, spec, previewCredential{}); err != nil || result.Status != domain.PreviewEnvReady {
 		t.Fatalf("deploy with egress on: %+v %v", result, err)
 	}
 	if !appResolvesDB() {
@@ -284,7 +284,7 @@ services:
 	}
 	// And back off.
 	spec.AllowEgress = false
-	if result, err := d.previewDeploy(ctx, inv, spec); err != nil || result.Status != domain.PreviewEnvReady {
+	if result, err := d.previewDeploy(ctx, inv, spec, previewCredential{}); err != nil || result.Status != domain.PreviewEnvReady {
 		t.Fatalf("deploy with egress off again: %+v %v", result, err)
 	}
 	if !appResolvesDB() {
@@ -310,7 +310,7 @@ services:
 	failID := fmt.Sprintf("pe-if%d", id)
 	defer d.previewTeardown(ctx, failID)
 	failInv := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{{CloneURL: failRepo, Ref: "main"}}}
-	result, err := d.previewDeploy(ctx, failInv, domain.RunnerPreviewSpec{EnvID: failID, Host: failID + ".preview.test", Ref: "main", SHA: failSHA, AllowEgress: true})
+	result, err := d.previewDeploy(ctx, failInv, domain.RunnerPreviewSpec{EnvID: failID, Host: failID + ".preview.test", Ref: "main", SHA: failSHA, AllowEgress: true}, previewCredential{})
 	if err == nil || result.Status != domain.PreviewEnvFailed {
 		t.Fatalf("failing deploy: %+v %v", result, err)
 	}

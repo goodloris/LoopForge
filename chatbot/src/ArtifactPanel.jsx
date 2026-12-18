@@ -633,6 +633,7 @@ export default function ArtifactPanel({
             <PreviewEnvsPanel
               key={chat.session.id}
               sessionId={chat.session.id}
+              projectId={projectId || ""}
               workspaceRunId={workspaceRunId}
               readOnly={!!chat.readOnly}
             />

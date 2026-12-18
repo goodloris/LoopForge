@@ -132,3 +132,29 @@
   background: var(--hover);
   box-shadow: inset 0 0 0 1px var(--line, currentColor);
 }
+.preview-env-credential {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+}
+.preview-env-credential label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.preview-env-credential select {
+  height: 26px;
+  max-width: 260px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 12px;
+}
+.preview-env-credential .preview-envs-notice {
+  flex-basis: 100%;
+}

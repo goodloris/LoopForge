@@ -158,6 +158,14 @@ func (h *previewEnvHandlers) all(c *gin.Context) {
 		item.CanDestroy = h.canDestroy(c, env, creator, signedIn, admin, viewerID)
 		items = append(items, item)
 	}
+	envs := make([]domain.PreviewEnvironment, len(items))
+	for i := range items {
+		envs[i] = items[i].PreviewEnvironment
+	}
+	h.decorateCredentials(c, envs, nil)
+	for i := range items {
+		items[i].PreviewEnvironment = envs[i]
+	}
 	sort.SliceStable(items, func(i, j int) bool {
 		return previewOverviewTime(items[i].PreviewEnvironment).After(previewOverviewTime(items[j].PreviewEnvironment))
 	})
