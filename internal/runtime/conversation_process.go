@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -722,6 +723,15 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 		command, err = InstallConversationApproval(root, command.Provider, command)
 		if err != nil {
 			return ConversationProcessResult{}, err
+		}
+	}
+	// This root is reserved, so an earlier phase of the conversation has
+	// finished. Kiro on this machine would honour the lease a workspace
+	// container left for the session for minutes. A sandbox's own start
+	// script clears leases itself.
+	if sb == nil && command.Provider == AgentCLIKiro {
+		if err := removeStaleKiroSessionLease(root, valueAfter(command.Argv, "--resume-id")); err != nil {
+			log.Printf("conversation %s: stale Kiro session lease kept: %v", id, err)
 		}
 	}
 	if spec != nil {
