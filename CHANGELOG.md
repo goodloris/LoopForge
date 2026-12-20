@@ -2,6 +2,31 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## 0.16.0 — Preview credentials, one stable preview per conversation and Kiro session lease fix
+
+Released: 2026-12-20
+
+This release contains the fork changes merged after 0.15.0 (#106–#109). It includes no new upstream sync: upstream commits after v0.4.5 (0c98b64a) are not included.
+
+**Before you upgrade (from 0.15.0, PostgreSQL or MySQL)**. Installations on 0.14.0 or earlier upgrade to 0.15.0 first, following its notes below.
+
+- **Back up the database and `.env` yourself** (see [Backing up before an upgrade](docs/deployment.md#backing-up-before-an-upgrade), `<old-version>` = `0.15.0`). The upgrade writes no automatic dump, and rolling back needs one.
+- **Conversations that already have two preview environments lose one** (#107). On the next publish the conversation keeps the environment it deployed last (same URL and password) and tears the other down once that deploy is ready. If reviewers bookmarked the other URL, send them the remaining one.
+
+**Upgrading an existing installation (from 0.15.0)**:
+1. `git fetch --tags && git checkout v0.16.0 && ./start.sh pull`. It keeps the existing `.env`, pulls `ghcr.io/goodloris/loopforge:0.16.0` and the browser sidecar `ghcr.io/goodloris/loopforge:browser-0.16.0`, starts 0.16.0 and replays the seeds through `scripts/install-schema-extensions.sh`. **No manual SQL is needed** on either database. `071_preview_credentials.sql` (`preview_environments.credential_id` and `deployed_by`) is additive DDL that startup AutoMigrate also creates; the copies in `migrations/` and `migrations/postgres/` are for external databases (optional). No new `.env` variable is required.
+2. Execution machines: the runner now reports **0.17.1**. Runners on auto-update (the default) install it before their next claimed task and keep their id. A preview host injects preview credentials only on 0.17.1 or later and with a Docker Compose that accepts `env_file` `format: raw`; until then a publish with a credential is refused with the reason, and publishes without one are unchanged. The Kiro lease cleanup (#109) runs on the machine that holds the conversation, so it also needs the new build there.
+
+**Rolling back to 0.15.0**: keep the platform stopped, restore the dump taken before the upgrade and start v0.15.0 (see [Rolling back](docs/deployment.md#rolling-back)). Work done on 0.16.0 after the dump is lost. The two columns added by 071 stay and are unused.
+
+### Changes
+
+- Compose previews can receive a project credential (#106). The conversation's creator picks one in the **凭据** dropdown of the **预览** tab (`PUT /api/assistant/sessions/{id}/preview-credential`; not a Main Bot tool), and every later publish injects it as an env file (`format: raw`) into every service, or into those listed under `x-loopool-preview.credentials`, and as `${VAR}` interpolation. The preview host gets the values only when it claims the deploy, writes them to `secrets/preview.env` (mode 0600) and deletes it when the deploy ends; reported logs are redacted. `LF_PREVIEW_ID` and `PREVIEW_ADMIN_PASSWORD` always come from the platform, and `PATH` and `HOME` are never injected. The requester must be allowed to use the project's credentials, checked at publish and again at claim. Cards show the injected credential, who deployed and 「凭据已变更，重新发布后生效」 after a change; there is no automatic redeploy. A new credential kind **环境变量文件** takes a whole dotenv file (64 KiB in total, no variable limit). Needs runner 0.17.1; migration 071 records the credential and the deployer.
+- A conversation's own workspace keeps one preview environment per repository, with a stable URL and password, even after a requirement is linked to the conversation (#107). Before, Main Bot linking a requirement when it registered a PR made the next publish create a second environment, and the first one was never cleaned up. Conversations that already have two keep the one deployed last and tear the other down once the new deploy is ready. A reused requirement environment then follows the conversation's retention rules, not the requirement ending or its MRs merging. Borrowed LOOP workspaces still share the requirement's environment.
+- Confirming a drafted `preview_envs_deploy` (or listing previews) with `current` as the conversation id no longer answers 「会话不存在」 (#107). The `/mcp` and HTTP paths now resolve `current` like Main Bot's direct tool path.
+- Kiro conversation turns no longer fail with 「AI 助手生成失败」 (`SessionHeldElsewhereError`) for about two minutes after Main Bot hands a turn from workspace mode to platform mode (#109). Before resuming natively, the platform removes the stale lease that the stopped workspace `kiro-cli` left for that session, only when the lease belongs to another host and no workspace supervisor is still running.
+- The interrupt-requeue engine tests no longer fail now and then on PostgreSQL because their lease expired mid-test (#108). Tests only.
+
 ## 0.15.0 — Conversation preview TTL, preview environment list and egress recreate fix
 
 Released: 2026-12-17
