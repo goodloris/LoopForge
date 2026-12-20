@@ -247,7 +247,13 @@ test('personal credentials: the add wizard validates, saves write-only, and the 
   await expect(row).toHaveClass(/is-configured/);
   await row.locator('.credential-row-main').click();
   await expect(row).toHaveClass(/is-open/);
-  await row.locator('[data-credential-act="delete"]').click();
+  // The editor folds open over ~0.4s and clips its footer until then. Clicking
+  // earlier lets Playwright scroll the clipped fold to reach 删除, and the fold
+  // then slides the button away under the pointer, so the click is lost.
+  const remove = row.locator('[data-credential-act="delete"]');
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  await remove.click();
+  await expect(row.locator('[data-credential-pane="confirm"]')).not.toHaveClass(/is-off/);
   await row.locator('[data-credential-act="confirm-delete"]').click();
   await expect(row).toHaveCount(0, { timeout: 20_000 });
   expect((await userById(me.id)).codexApiKeyConfigured).toBeFalsy();
