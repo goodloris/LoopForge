@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -337,6 +338,112 @@ func resetKiroConversationHome(home AgentCLIHome) error {
 		return err
 	}
 	return clear(".kiro/settings", func(name string) bool { return name == "mcp.json" || name == "cli.json" })
+}
+
+// kiroSessionIDRe matches the native session IDs (sess_<uuid>) that name
+// Kiro's lease files, so an ID never names another path.
+var kiroSessionIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// removeStaleKiroSessionLease removes the lease, and its acquisition lock,
+// that a stopped workspace-mode Kiro left for session in the conversation's
+// KIRO_HOME (<root>/home/.kiro) before kiro-cli on this machine resumes
+// session. The Docker supervisor kills kiro-cli, which then never releases
+// its lease. Kiro stamps a lease with its hostname and probes the PID only
+// when that is its own, so it counts a container's lease as live until the
+// file is 135 s old and refuses the resume with SessionHeldElsewhereError
+// (kiro-cli 3.11.1, SessionLeases.judge).
+//
+// The caller holds the conversation root, so no other phase of this
+// conversation runs. A lease from another host is removed only when no
+// workspace supervisor left in <root>/home/tmp is still running: one whose
+// stop was not confirmed may still hold the session, and then kiro-cli's own
+// 135 s rule applies. A lease stamped with this host is left to kiro-cli,
+// which probes its PID.
+func removeStaleKiroSessionLease(root, session string) error {
+	if !kiroSessionIDRe.MatchString(session) {
+		return nil
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	dir, err := openAgentCLIHome(AgentCLIHome{Base: root, Rel: "home"})
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if running, err := conversationSupervisorRunning(dir); err != nil || running {
+		return err
+	}
+	for _, name := range []string{session + ".lease", session + ".lease.lock"} {
+		path := ".kiro/session-leases/" + name
+		data, err := readAgentCLIHomeFile(dir, path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var stamp struct {
+			V      int    `json:"v"`
+			HostID string `json:"hostId"`
+		}
+		if json.Unmarshal(data, &stamp) != nil || stamp.V != 1 || stamp.HostID == "" || stamp.HostID == host {
+			continue
+		}
+		if err := dir.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// conversationSupervisorRunning reports whether a Docker conversation
+// supervisor (dockerConversationProcessSupervisor) left a state file in
+// home/tmp that is not done. A confirmed stop deletes the file.
+func conversationSupervisorRunning(home *os.Root) (bool, error) {
+	f, err := home.Open("tmp")
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	names, err := f.Readdirnames(-1)
+	f.Close()
+	if err != nil {
+		return false, err
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, "process-") || !strings.HasSuffix(name, ".pid") {
+			continue
+		}
+		data, err := readAgentCLIHomeFile(home, "tmp/"+name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		var state struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(data, &state) != nil || state.Status != "done" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// readAgentCLIHomeFile reads a small state file that a workspace turn could
+// have replaced with a large one.
+func readAgentCLIHomeFile(home *os.Root, path string) ([]byte, error) {
+	f, err := home.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 64<<10))
 }
 
 // kiroPermissionsRel is the user-scope Kiro V3 permission policy.
