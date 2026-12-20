@@ -126,6 +126,15 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 		projectID = run.ExecutionContext.ProjectID
 	}
 	owner := composePreviewOwner{ProjectID: projectID, IssueID: issueID, ConversationID: req.ConversationID, RunID: run.ID, UserID: req.RequesterID, CredentialID: req.CredentialID}
+	var superseded map[string][]string
+	if run.IsWorkspace() {
+		// The conversation's own workspace: its environments belong to the
+		// conversation, whether or not a requirement was linked (Main Bot
+		// links one when it registers a PR), so the URL never moves and the
+		// conversation's lifetime decides when they go.
+		owner.IssueID = ""
+		owner.EnvIDs, superseded = e.conversationEnvPins(req.ConversationID)
+	}
 	var targets []composePreviewTarget
 	var out ConversationPreviewResult
 	if bound := composePreviewRepositories(run); len(bound) > 0 {
@@ -185,6 +194,16 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 			return out, PreviewEnvBusyError{Message: msg}
 		}
 		return out, errors.New(msg)
+	}
+	// Other environments the conversation workspace deployed for a
+	// repository it just claimed are left over from an earlier key; they go
+	// so the conversation shows one environment per repository.
+	for _, claim := range claims {
+		for _, id := range superseded[claim.Env.RepositoryID] {
+			if _, _, err := e.StartPreviewTeardown(id); err != nil {
+				log.Printf("conversation %s superseded preview %s: %v", req.ConversationID, id, err)
+			}
+		}
 	}
 	// The HTTP request or tool call returns now; a deploy takes minutes.
 	// ponytail: repositories deploy in parallel on the one preview runner;
@@ -390,6 +409,48 @@ func parseRemoteBranchTips(raw string) (map[string]string, string) {
 		}
 	}
 	return tips, defaultBranch
+}
+
+// conversationEnvPins picks, per repository, the environment a conversation
+// keeps publishing its own workspace to: the most recently deployed live one
+// it deployed from a conversation workspace. Without one the conversation key
+// applies. Environments created before conversation workspaces stopped
+// following their requirement can be keyed by the requirement, so the pick
+// keeps their URL; the other candidates of the repository are returned as
+// superseded. Environments an SOP run redeployed since (their last run is not
+// a workspace) are the SOP's and never picked.
+func (e *Engine) conversationEnvPins(conversationID string) (pins map[string]string, superseded map[string][]string) {
+	picked := map[string]domain.PreviewEnvironment{}
+	superseded = map[string][]string{}
+	workspace := map[string]bool{}
+	for _, env := range e.repo.PreviewEnvironmentsByConversation(conversationID, "") {
+		if env.RepositoryID == "" || env.Status == domain.PreviewEnvDestroyed || env.Status == domain.PreviewEnvDestroying {
+			continue
+		}
+		isWorkspace, seen := workspace[env.LastRunID]
+		if !seen {
+			run, err := e.repo.RunHeader(env.LastRunID)
+			isWorkspace = err == nil && run.IsWorkspace()
+			workspace[env.LastRunID] = isWorkspace
+		}
+		if !isWorkspace {
+			continue
+		}
+		current, ok := picked[env.RepositoryID]
+		if ok && !previewLastDeploy(env).After(previewLastDeploy(current)) {
+			superseded[env.RepositoryID] = append(superseded[env.RepositoryID], env.ID)
+			continue
+		}
+		if ok {
+			superseded[env.RepositoryID] = append(superseded[env.RepositoryID], current.ID)
+		}
+		picked[env.RepositoryID] = env
+	}
+	pins = make(map[string]string, len(picked))
+	for repositoryID, env := range picked {
+		pins[repositoryID] = env.ID
+	}
+	return pins, superseded
 }
 
 // TeardownConversationPreviews starts tearing down the environments a

@@ -568,3 +568,22 @@ func TestRunPreviewEnvsKeepRedeployedEnvironments(t *testing.T) {
 		t.Fatalf("run without compose previews = %+v", items)
 	}
 }
+
+// A conversation lists one environment per repository: a destroyed one only
+// while nothing replaced it, and then only the latest.
+func TestWithoutSupersededEnvs(t *testing.T) {
+	now := time.Now()
+	got := withoutSupersededEnvs([]domain.PreviewEnvironment{
+		{ID: "a-old", RepositoryID: "a", Status: domain.PreviewEnvDestroyed},
+		{ID: "a-live", RepositoryID: "a", Status: domain.PreviewEnvReady},
+		{ID: "b-1", RepositoryID: "b", Status: domain.PreviewEnvDestroyed, UpdatedAt: now.Add(-time.Hour)},
+		{ID: "b-2", RepositoryID: "b", Status: domain.PreviewEnvDestroyed, UpdatedAt: now},
+	})
+	ids := []string{}
+	for _, env := range got {
+		ids = append(ids, env.ID)
+	}
+	if strings.Join(ids, ",") != "a-live,b-2" {
+		t.Fatalf("ids = %v", ids)
+	}
+}
