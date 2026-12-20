@@ -69,16 +69,24 @@ func previewInterpolationEnv(credential, platform map[string]string) map[string]
 	return out
 }
 
-// withoutPreviewPlatformVariables drops the platform's own preview
-// variables from a credential. The control plane refuses them already; the
-// env file must not carry a spoofed LF_PREVIEW_ID into the containers either.
-func withoutPreviewPlatformVariables(env map[string]string) map[string]string {
+// previewNotInjected are credential variables the runner never injects
+// into preview containers: overriding them replaces the image's own value
+// (a credential PATH leaves the container without sh). A repository that
+// really needs one sets it under environment: in its compose file.
+var previewNotInjected = []string{"PATH", "HOME"}
+
+// previewInjectable drops what a preview never takes from a credential: the
+// platform's own preview variables (the control plane refuses them already;
+// a spoofed LF_PREVIEW_ID must not reach the containers) and
+// previewNotInjected. The credential may still store them.
+func previewInjectable(env map[string]string) map[string]string {
 	if len(env) == 0 {
 		return env
 	}
 	out := make(map[string]string, len(env))
 	for name, value := range env {
-		if !slices.Contains(domain.PreviewPlatformVariables, strings.ToUpper(name)) {
+		key := strings.ToUpper(name)
+		if !slices.Contains(domain.PreviewPlatformVariables, key) && !slices.Contains(previewNotInjected, key) {
 			out[name] = value
 		}
 	}

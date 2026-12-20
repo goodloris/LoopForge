@@ -158,7 +158,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if raw, err := os.ReadFile(statePath); err == nil {
 		stateFound = json.Unmarshal(raw, &state) == nil
 	}
-	cred.env = withoutPreviewPlatformVariables(cred.env)
+	cred.env = previewInjectable(cred.env)
 	if len(cred.env) > 0 && !d.composeEnvFileRaw(ctx) {
 		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed, SHA: spec.SHA}, errors.New("预览主机的 Docker Compose 不支持 env_file 的 format: raw，请升级 Docker Compose 后再注入预览凭据")
 	}

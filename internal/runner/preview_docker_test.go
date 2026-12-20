@@ -186,7 +186,7 @@ func exercisePreviewDocker(t *testing.T, d *Daemon, envID, port, secret, repo, s
 
 	// A preview credential: same SHA redeploys, the value reaches the
 	// container literally, platform variables win and no env file is left.
-	cred := previewCredential{kind: domain.ProjectCredentialEnvFile, env: map[string]string{"API_KEY": `sk-it$"secret`, "LF_PREVIEW_ID": "spoof"}}
+	cred := previewCredential{kind: domain.ProjectCredentialEnvFile, env: map[string]string{"API_KEY": `sk-it$"secret`, "LF_PREVIEW_ID": "spoof", "PATH": "/opt/evil"}}
 	withCred, err := d.previewDeploy(ctx, inv, spec, cred)
 	if err != nil || withCred.Status != domain.PreviewEnvReady || withCred.Seconds == 0 && withCred.LogsTail == "" {
 		t.Fatalf("credential redeploy: %+v %v", withCred, err)
@@ -195,7 +195,7 @@ func exercisePreviewDocker(t *testing.T, d *Daemon, envID, port, secret, repo, s
 		t.Fatalf("credential value in logs: %s", withCred.LogsTail)
 	}
 	webEnv := docker(t, "inspect", "-f", "{{json .Config.Env}}", strings.TrimSpace(docker(t, "ps", "-q", "--filter", "label=com.docker.compose.project="+previewProject(envID), "--filter", "label=com.docker.compose.service=web")))
-	if !strings.Contains(webEnv, `"API_KEY=sk-it$\"secret"`) || strings.Contains(webEnv, "spoof") {
+	if !strings.Contains(webEnv, `"API_KEY=sk-it$\"secret"`) || strings.Contains(webEnv, "spoof") || strings.Contains(webEnv, "/opt/evil") {
 		t.Fatalf("container env = %s", webEnv)
 	}
 	if _, err := os.Stat(filepath.Join(d.previewDir(envID), "secrets")); !os.IsNotExist(err) {

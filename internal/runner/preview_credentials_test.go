@@ -236,3 +236,11 @@ services:
 		t.Errorf("db got API_KEY = %q", got)
 	}
 }
+
+func TestPreviewInjectable(t *testing.T) {
+	got := previewInjectable(map[string]string{"API_KEY": "k", "PATH": "/evil", "home": "/h", "LF_PREVIEW_ID": "spoof", "DOCKER_HOST": "tcp://x"})
+	want := map[string]string{"API_KEY": "k", "DOCKER_HOST": "tcp://x"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("injectable = %v, want %v", got, want)
+	}
+}

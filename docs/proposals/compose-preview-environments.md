@@ -255,6 +255,7 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 ### 10.13 实施记录（与上文的差异）
 
 - **插值过滤。** 凭据变量进入 compose 进程环境前，去掉会改变 docker/compose 自身行为的名字：`PATH`、`HOME`、`USER`、`TMPDIR`、`XDG_RUNTIME_DIR` 与 `DOCKER_*`、`COMPOSE_*`、`BUILDKIT_*`、`BUILDX_*`。这些变量仍写进 env 文件、进入容器。
+- **不注入 `PATH`、`HOME`。** 本地端到端验证时，凭据里的 `PATH=/opt/evil` 覆盖了镜像的 `PATH`，`web` 容器连 `sh` 都找不到（exit 127），报错看不出原因。runner 写 env 文件前去掉这两个变量（插值本来就不带），凭据里仍可保存；确需修改的服务在 compose 的 `environment:` 里写。
 - **平台变量双重保护。** 控制面保存与解析时拒绝 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`；runner 另在写 env 文件前去掉它们，旧数据也不会把伪造值带进容器。
 - **摘要密钥。** `EnvDigest` 用预览主机本地的 `<root>/env-digest.key`（首次部署时生成，0600）做 HMAC，不用预览密钥：轮换密钥不会让同 SHA 发布失去 no-op，手工配置、没有平台密钥的主机也能用。摘要只算 `KEY=VALUE`：注入服务列表来自该 SHA 的 compose 文件，SHA 不变它就不变。
 - **能力门槛。** `--preview-host` 的主机由心跳 `previewHost.envFileRaw` 判断，控制面在发布和领取时拒绝；手工配置的主机不上报该字段，由 runner 在部署时自行探测并失败说明。
