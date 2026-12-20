@@ -126,7 +126,7 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 		projectID = run.ExecutionContext.ProjectID
 	}
 	owner := composePreviewOwner{ProjectID: projectID, IssueID: issueID, ConversationID: req.ConversationID, RunID: run.ID, UserID: req.RequesterID, CredentialID: req.CredentialID}
-	var superseded map[string][]string
+	var superseded map[string][]domain.PreviewEnvironment
 	if run.IsWorkspace() {
 		// The conversation's own workspace: its environments belong to the
 		// conversation, whether or not a requirement was linked (Main Bot
@@ -208,20 +208,18 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 			// this repository are left over from an earlier key. They go
 			// once the pinned one is ready, so a failed deploy still leaves
 			// the conversation a working preview. The deploy took minutes:
-			// only those still the conversation's leftovers go, never one an
-			// SOP run of the requirement redeployed meanwhile. A restart
-			// before this point leaves them for the next publish or the
-			// conversation's own retention rules.
-			pins, stillSuperseded := e.conversationEnvPins(req.ConversationID)
-			if pins[claim.Env.RepositoryID] != claim.Env.ID {
+			// each leftover is claimed only while its row is exactly as read
+			// before the publish, so one an SOP run of the requirement (or
+			// anyone) redeployed or tore down meanwhile is left alone, and
+			// nothing goes if the conversation pins another environment now.
+			// A restart before this point leaves them for the next publish
+			// or the conversation's own retention rules.
+			if pins, _ := e.conversationEnvPins(req.ConversationID); pins[claim.Env.RepositoryID] != claim.Env.ID {
 				return
 			}
-			for _, id := range superseded[claim.Env.RepositoryID] {
-				if !slices.Contains(stillSuperseded[claim.Env.RepositoryID], id) {
-					continue
-				}
-				if _, _, err := e.StartPreviewTeardown(id); err != nil {
-					log.Printf("conversation %s superseded preview %s: %v", req.ConversationID, id, err)
+			for _, env := range superseded[claim.Env.RepositoryID] {
+				if _, err := e.startUnchangedPreviewTeardown(env); err != nil {
+					log.Printf("conversation %s superseded preview %s: %v", req.ConversationID, env.ID, err)
 				}
 			}
 		}(claim)
@@ -430,9 +428,9 @@ func parseRemoteBranchTips(raw string) (map[string]string, string) {
 // keeps their URL; the other candidates of the repository are returned as
 // superseded. Environments an SOP run redeployed since (their last run is not
 // a workspace) are the SOP's and never picked.
-func (e *Engine) conversationEnvPins(conversationID string) (pins map[string]string, superseded map[string][]string) {
+func (e *Engine) conversationEnvPins(conversationID string) (pins map[string]string, superseded map[string][]domain.PreviewEnvironment) {
 	picked := map[string]domain.PreviewEnvironment{}
-	superseded = map[string][]string{}
+	superseded = map[string][]domain.PreviewEnvironment{}
 	workspace := map[string]bool{}
 	for _, env := range e.repo.PreviewEnvironmentsByConversation(conversationID, "") {
 		if env.RepositoryID == "" || env.Status == domain.PreviewEnvDestroyed || env.Status == domain.PreviewEnvDestroying {
@@ -449,11 +447,11 @@ func (e *Engine) conversationEnvPins(conversationID string) (pins map[string]str
 		}
 		current, ok := picked[env.RepositoryID]
 		if ok && !previewLastDeploy(env).After(previewLastDeploy(current)) {
-			superseded[env.RepositoryID] = append(superseded[env.RepositoryID], env.ID)
+			superseded[env.RepositoryID] = append(superseded[env.RepositoryID], env)
 			continue
 		}
 		if ok {
-			superseded[env.RepositoryID] = append(superseded[env.RepositoryID], current.ID)
+			superseded[env.RepositoryID] = append(superseded[env.RepositoryID], current)
 		}
 		picked[env.RepositoryID] = env
 	}

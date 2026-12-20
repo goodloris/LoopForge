@@ -679,6 +679,22 @@ func (e *Engine) StartPreviewTeardown(envID string) (domain.PreviewEnvironment, 
 	return env, true, nil
 }
 
+// startUnchangedPreviewTeardown tears observed down in the background only
+// if the row is still as read (ClaimUnchangedPreviewEnvironmentTeardown).
+// It reports whether the teardown started.
+func (e *Engine) startUnchangedPreviewTeardown(observed domain.PreviewEnvironment) (bool, error) {
+	nonce, err := randomHex(16)
+	if err != nil {
+		return false, err
+	}
+	env, claimed, err := e.repo.ClaimUnchangedPreviewEnvironmentTeardown(observed, nonce)
+	if err != nil || !claimed {
+		return false, err
+	}
+	go func() { _ = e.teardownPreviewEnvironment(context.Background(), env, nonce) }()
+	return true, nil
+}
+
 // teardownPreviewEnvironment dispatches preview_teardown for a claimed
 // (destroying) environment. Failure leaves it destroying with last_error,
 // which the next sweep or a manual retry claims again at once. It returns the

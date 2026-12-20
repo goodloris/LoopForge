@@ -613,9 +613,15 @@ func TestConversationPreviewKeepsPinnedEnvironment(t *testing.T) {
 				if failDeploy.Load() {
 					return domain.RunnerTaskFailed, "", "compose up: boom"
 				}
-				if takeover.Load() {
-					if err := st.DB.Table("preview_environments").Where("id = ?", tc.older).Update("last_run_id", "sop-pin").Error; err != nil {
-						t.Error(err)
+				if takeover.Load() && task.Preview.EnvID == tc.newer {
+					// An SOP run of the requirement redeploys the leftover
+					// through the regular claim while this deploy runs.
+					sopEnv := domain.PreviewEnvironment{ID: tc.older, ProjectID: "proj", IssueID: "issue-pin", RepositoryID: "repo-a", RunnerID: cfg.RunnerID, LastRunID: "sop-pin", Branch: "with", URL: cfg.URL(tc.older), AdminPassword: "x"}
+					if _, ok, err := st.ClaimPreviewEnvironmentDeploy(sopEnv, "sop-nonce", time.Now().Add(-time.Hour)); err != nil || !ok {
+						t.Errorf("SOP claim = %v %v", ok, err)
+					}
+					if ok, err := st.FinishPreviewEnvironmentDeploy(tc.older, "sop-nonce", domain.PreviewEnvReady, task.Preview.SHA, ""); err != nil || !ok {
+						t.Errorf("SOP finish = %v %v", ok, err)
 					}
 				}
 				raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
@@ -646,7 +652,7 @@ func TestConversationPreviewKeepsPinnedEnvironment(t *testing.T) {
 				}
 			}
 			pins, superseded := e.conversationEnvPins("conv-pin")
-			if len(pins) != 1 || pins["repo-a"] != tc.newer || len(superseded["repo-a"]) != 1 || superseded["repo-a"][0] != tc.older {
+			if len(pins) != 1 || pins["repo-a"] != tc.newer || len(superseded["repo-a"]) != 1 || superseded["repo-a"][0].ID != tc.older {
 				t.Fatalf("pins = %v superseded = %v", pins, superseded)
 			}
 			root := cloneAt(t, bare, "with")
