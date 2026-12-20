@@ -118,6 +118,10 @@ func TestRequeueInterruptedNodeFailsAfterConsecutiveLimit(t *testing.T) {
 	s, _ := repo.OpenTest()
 	defer s.Close()
 	e := leaseEngine(t, s, "owner")
+	// Nothing renews the lease here, and six requeues against a real database
+	// can outlast leaseEngine's 100ms TTL; an expired lease makes updateRun
+	// skip the write. Lease expiry is not under test.
+	e.ConfigureExecution("owner", "owner-host", time.Minute, true)
 	r := leaseRun(t, s, "run-interrupt-limit", "running", "running")
 	r.Nodes["node"].Attempt = 1
 	if err := s.PutRun(r); err != nil {
@@ -164,6 +168,8 @@ func TestRequeueInterruptedNodeRecordsRedactedError(t *testing.T) {
 	s, _ := repo.OpenTest()
 	defer s.Close()
 	e := leaseEngine(t, s, "owner")
+	// Nothing renews the lease; keep it from expiring before the requeue writes.
+	e.ConfigureExecution("owner", "owner-host", time.Minute, true)
 	r := leaseRun(t, s, "run-interrupt-cause", "running", "running")
 	r.Nodes["node"].Attempt = 1
 	if err := s.PutRun(r); err != nil {
