@@ -68,8 +68,10 @@ type Daemon struct {
 	// --preview-host state (preview_host.go).
 	previewHostIP        string
 	previewConfigVersion atomic.Int64
-	previewConfigMu      sync.Mutex
-	workspaceRoots       *workspaceRoots
+	// previewEnvFileRaw caches composeEnvFileRaw: 0 unknown, 1 yes, 2 no.
+	previewEnvFileRaw atomic.Int32
+	previewConfigMu   sync.Mutex
+	workspaceRoots    *workspaceRoots
 }
 
 type Config struct {
@@ -1660,9 +1662,9 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 // runnerVersion is reported at registration; it matches the module build.
 // RunnerVersionUpstreamV045Sync (0.17.0) includes upstream v0.4.5's runner
 // (through RunnerVersionReworkArtifacts, 0.13.5) and every fork-only
-// capability: Feishu (0.14.0), the session reclaim proof (0.14.1) and compose
-// previews (0.14.2).
-var runnerVersion = domain.RunnerVersionUpstreamV045Sync
+// capability: Feishu (0.14.0), the session reclaim proof (0.14.1), compose
+// previews (0.14.2) and preview credentials (0.17.1).
+var runnerVersion = domain.RunnerVersionPreviewCredentials
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

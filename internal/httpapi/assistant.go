@@ -313,6 +313,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		}
 		projectCredentialIDs = savedConversation.ProjectCredentialIDs
 	}
+	// The preview credential is restated every turn (one line): it changes
+	// only from the preview panel, outside the conversation.
+	previewCredentialNote := h.sessionPreviewCredentialNote(c, savedConversation, req.language)
 	if req.workspaceMode && req.RunID == "" && h.sopWorkspaceReadOnly(c, savedConversation, req.ProjectID, user.ID) {
 		// Another member left this shared conversation working in a LOOP
 		// workspace; a read-only speaker continues in platform mode.
@@ -652,6 +655,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				if !resume && projectCredentialNote == "" {
 					projectCredentialNote = projectCredentialNotes.initial
 				}
+				projectCredentialNote += previewCredentialNote
 				var sentRepositoryHash string
 				if req.workspaceMode {
 					system = req.language.Text(assistantWorkspaceSystemPrompt, assistantEnglishWorkspace)

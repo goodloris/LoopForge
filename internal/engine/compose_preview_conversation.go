@@ -70,6 +70,9 @@ type ConversationPreviewRequest struct {
 	IssueID        string // the conversation's requirement; empty when unbound
 	WorkspaceRunID string // the conversation's bound workspace run
 	RequesterID    int64  // whose Git credentials push and fetch
+	// CredentialID is the conversation's preview credential, already checked
+	// by the caller for the requester; empty injects none.
+	CredentialID string
 	// Repositories are the project's registered repositories; agent clones
 	// in the workspace are matched against them by remote.
 	Repositories []domain.RepositoryContext
@@ -105,6 +108,11 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 	if err != nil {
 		return ConversationPreviewResult{}, err
 	}
+	if req.CredentialID != "" {
+		if reason := runner.PreviewCredentialsUnsupportedReason(); reason != "" {
+			return ConversationPreviewResult{}, errors.New(reason)
+		}
+	}
 	run, ok := e.repo.RunState(req.WorkspaceRunID)
 	if !ok || domain.TerminalRunStatus(run.Status) {
 		return ConversationPreviewResult{}, errors.New("对话还没有可用的工作区，请先让助手打开工作区并提交、推送代码")
@@ -117,7 +125,7 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 	if projectID == "" {
 		projectID = run.ExecutionContext.ProjectID
 	}
-	owner := composePreviewOwner{ProjectID: projectID, IssueID: issueID, ConversationID: req.ConversationID, RunID: run.ID, UserID: req.RequesterID}
+	owner := composePreviewOwner{ProjectID: projectID, IssueID: issueID, ConversationID: req.ConversationID, RunID: run.ID, UserID: req.RequesterID, CredentialID: req.CredentialID}
 	var targets []composePreviewTarget
 	var out ConversationPreviewResult
 	if bound := composePreviewRepositories(run); len(bound) > 0 {

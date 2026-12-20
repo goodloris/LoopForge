@@ -34,6 +34,7 @@ postgres/
   068_loopool_verify_gate.sql      # 内置测试门禁改读 .loopool/verify（兼容 .loopforge/verify），安装脚本自动执行
   069_compose_preview_public_access.sql # 预览主机「公开访问」开关列，默认开启，可选 DDL，AutoMigrate 也会加
   070_compose_preview_egress.sql # 预览主机「出站访问」开关列，默认关闭，可选 DDL，AutoMigrate 也会加
+  071_preview_credentials.sql    # 预览环境注入的项目凭据与发起人两列，可选 DDL，AutoMigrate 也会加
   seed/
     001_public_catalog.sql      # 公共目录，等价于 ../seed/001_public_catalog.sql
     002_welcome_project.sql     # 体验项目，等价于 ../seed/002_welcome_project.sql
@@ -192,7 +193,7 @@ MySQL 的 `utf8mb4_unicode_ci` 让 `uq_users_login`、`uq_business_domains_name`
 | 066_preview_site_backends | `run_previews.site_backends` LONGTEXT | 可选：本目录 066（TEXT） |
 | 067_runner_display_name | `runners.display_name` VARCHAR(120) | 可选：本目录 067 |
 
-## .loopool 改名与预览公开访问（迁移 068–070）
+## .loopool 改名与预览公开访问（迁移 068–071）
 
 fork 自己的脚本，MySQL 与本目录的 PG 版同号：
 
@@ -201,3 +202,4 @@ fork 自己的脚本，MySQL 与本目录的 PG 版同号：
 | 068_loopool_verify_gate | 内置后端/前端/缺陷修复 LOOP 的「验证命令」门禁改为先找 `.loopool/verify`、没有时找 `.loopforge/verify`，门禁名、提示词与描述改写为 `.loopool/verify`；模板与从模板复制的项目角色都只改仍是出厂文本的字段（门禁 id 仍为 `loopforge-verify`） | 本目录 068，`scripts/install-schema-extensions.sh` 每次安装与 `./start.sh pull` 都执行，可重复；`TestPostgresBaselineAndSeed` 在 seed 之后执行 |
 | 069_compose_preview_public_access | `compose_preview_hosts.public_access`，默认 true（已有行也为开启） | 可选：本目录 069；AutoMigrate 也会加 |
 | 070_compose_preview_egress | `compose_preview_hosts.egress`，默认 false（已有行也为关闭）；开关走部署任务，改后需重新部署才生效 | 可选：本目录 070；AutoMigrate 也会加 |
+| 071_preview_credentials | `preview_environments.credential_id` VARCHAR(64)、`deployed_by` BIGINT：预览部署注入的项目凭据与发起人 | 可选：本目录 071；AutoMigrate 也会加 |

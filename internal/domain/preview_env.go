@@ -44,20 +44,40 @@ type PreviewEnvironment struct {
 	IssueID   string `json:"issueId,omitempty"`
 	// ConversationID is the conversation that last deployed it; for an
 	// environment without a requirement it is also the id owner (envId).
-	ConversationID string    `json:"conversationId,omitempty"`
-	RepositoryID   string    `json:"repositoryId"`
-	RunnerID       string    `json:"runnerId"`
-	LastRunID      string    `json:"lastRunId,omitempty"`
-	Branch         string    `json:"branch,omitempty"`
-	SHA            string    `json:"sha,omitempty"`
-	Status         string    `json:"status"`
-	URL            string    `json:"url,omitempty"`
-	AdminPassword  string    `json:"adminPassword,omitempty"`
-	LastError      string    `json:"lastError,omitempty"`
-	DeployedAt     time.Time `json:"deployedAt,omitempty"`
-	DestroyedAt    time.Time `json:"destroyedAt,omitempty"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ConversationID string `json:"conversationId,omitempty"`
+	RepositoryID   string `json:"repositoryId"`
+	RunnerID       string `json:"runnerId"`
+	LastRunID      string `json:"lastRunId,omitempty"`
+	Branch         string `json:"branch,omitempty"`
+	SHA            string `json:"sha,omitempty"`
+	Status         string `json:"status"`
+	URL            string `json:"url,omitempty"`
+	AdminPassword  string `json:"adminPassword,omitempty"`
+	LastError      string `json:"lastError,omitempty"`
+	// CredentialID is the project credential the last deploy injected
+	// (empty: none); DeployedBy is the user who started that deploy. Both
+	// are written with the deploy claim.
+	CredentialID string `json:"credentialId,omitempty"`
+	DeployedBy   int64  `json:"deployedById,omitempty"`
+	// View fields filled by the HTTP layer; never stored.
+	Credential      *PreviewCredentialRef `json:"credential,omitempty"`
+	DeployedByName  string                `json:"deployedByName,omitempty"`
+	CredentialStale bool                  `json:"credentialStale,omitempty"`
+	DeployedAt      time.Time             `json:"deployedAt,omitempty"`
+	DestroyedAt     time.Time             `json:"destroyedAt,omitempty"`
+	CreatedAt       time.Time             `json:"createdAt"`
+	UpdatedAt       time.Time             `json:"updatedAt"`
+}
+
+// PreviewCredentialRef is credential metadata shown with a preview; never
+// a value.
+type PreviewCredentialRef struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Kind      string   `json:"kind,omitempty"`
+	Variables []string `json:"variables"`
+	Disabled  bool     `json:"disabled,omitempty"`
+	Deleted   bool     `json:"deleted,omitempty"`
 }
 
 // RunnerPreviewSpec is the payload of preview_deploy / preview_teardown.

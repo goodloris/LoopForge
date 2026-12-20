@@ -31,6 +31,18 @@ SOP 在人工验收前，由预览主机上的 runner 用本目录的 `compose.y
 - 数据库密码固定写在 compose 里，只在预览的内部网络可达；会话密钥每个环境随机生成。
 - HTTP、无 HTTPS（`AGENTFLOW_SECURE_COOKIES=false`）。
 
+## 预览凭据
+
+对话的「预览」面板可以选一份项目凭据，发布时注入：变量写成 env 文件加到每个服务（或 `x-loopool-preview.credentials: [服务名…]` 列出的服务），也可在本文件里用 `${VAR}` 插值。约定：
+
+- 必需的变量写 `${VAR:?缺少 VAR}`，缺了部署直接失败并说明。
+- `environment:` 里写死的值优先于 env 文件；想让凭据覆盖默认值，写 `FOO: ${FOO:-默认值}`，只靠凭据提供的变量不要写进 `environment:`。
+- 仓库自己的 `env_file` 在前，凭据在后，同名变量以凭据为准。
+- 变量会进入所有服务，遇到和镜像自身配置冲突的名字（`PORT`、`PGDATA` 等）时用 `credentials:` 缩小范围。
+- `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD` 总是平台提供的值；凭据里的 `PATH`、`HOME` 不注入，确需修改时在 `environment:` 里写。
+
+本目录的 compose 不需要凭据。
+
 ## 本地试跑
 
 不映射端口，在容器内检查：

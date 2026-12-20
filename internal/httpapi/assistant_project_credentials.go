@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/locale"
+	"agentflow/internal/repo"
 	"github.com/gin-gonic/gin"
 )
 
@@ -185,4 +188,88 @@ func maskProjectSecrets(text string, secrets []string) string {
 		}
 	}
 	return text
+}
+
+// sessionPreviewCredential sets the project credential injected into the
+// conversation's compose previews (docs/proposals/compose-preview-environments.md
+// §10.3). Only the conversation's creator may choose it, among enabled
+// credentials of the conversation's project they may use; an empty id
+// injects none. Not an MCP operation: Main Bot cannot change it.
+func (h *assistantHandlers) sessionPreviewCredential(c *gin.Context) {
+	user, ok := h.requestUser(c.Request, true)
+	if !ok || user.ID <= 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+		return
+	}
+	session, ok := h.repo.AssistantSession(user.ID, c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
+		return
+	}
+	var body struct {
+		CredentialID *string `json:"credentialId"`
+	}
+	if !decode(c, &body) {
+		return
+	}
+	if body.CredentialID == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供 credentialId，空字符串表示不注入凭据"})
+		return
+	}
+	id := strings.TrimSpace(*body.CredentialID)
+	if id != "" {
+		if !sessionSupportsProjectCredentials(session) || session.ProjectID == "" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "只有项目里的普通会话可以选择预览凭据"})
+			return
+		}
+		if use, _ := h.projectCredentialAccess(c.Request, session.ProjectID, user.ID); !use {
+			c.JSON(http.StatusForbidden, gin.H{"error": "你无权使用该项目的凭据"})
+			return
+		}
+		meta, found, err := h.repo.ProjectCredential(c.Request.Context(), session.ProjectID, id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取项目凭据失败"})
+			return
+		}
+		if !found || meta.Disabled {
+			c.JSON(http.StatusBadRequest, gin.H{"error": repo.ErrProjectCredentialUnavailable.Error()})
+			return
+		}
+	}
+	if err := h.repo.SetAssistantSessionPreviewCredential(user.ID, session.ID, session.ProjectID, id); err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"previewCredentialId": id})
+}
+
+// previewCredentialNoteVariables caps the variable names listed in the
+// preview credential note.
+const previewCredentialNoteVariables = 50
+
+// sessionPreviewCredentialNote tells Main Bot which credential the
+// conversation's compose previews inject, so it writes the right ${VAR} in
+// the compose file. Names only; empty without a usable choice.
+func (h *assistantHandlers) sessionPreviewCredentialNote(c *gin.Context, session domain.AssistantSession, language locale.Language) string {
+	if session.PreviewCredentialID == "" || session.ProjectID == "" || !sessionSupportsProjectCredentials(session) {
+		return ""
+	}
+	meta, found, err := h.repo.ProjectCredential(c.Request.Context(), session.ProjectID, session.PreviewCredentialID)
+	if err != nil {
+		return ""
+	}
+	if !found || meta.Disabled {
+		return language.Text("\n本对话选定的预览凭据已不可用，发布预览会失败；如需凭据，请用户在「预览」面板重新选择。\n",
+			"\nThe preview credential chosen for this conversation is unavailable, so publishing a preview fails; ask the user to choose another in the Preview panel if one is needed.\n")
+	}
+	names := meta.Variables
+	more := ""
+	if len(names) > previewCredentialNoteVariables {
+		more = language.Text(fmt.Sprintf(" 等（共 %d 个）", len(names)), fmt.Sprintf(" and more (%d in total)", len(names)))
+		names = names[:previewCredentialNoteVariables]
+	}
+	return language.Text(
+		fmt.Sprintf("\n预览凭据：发布预览时注入项目凭据「%s」，变量 %s%s。它们只进入预览容器的环境并可在 compose 中用 ${VAR} 插值，不在工作区进程环境里；不要把值写进仓库、日志或页面。\n", meta.Name, strings.Join(names, "、"), more),
+		fmt.Sprintf("\nPreview credential: publishing a preview injects the project credential %q with variables %s%s. They reach only the preview containers' environment and ${VAR} interpolation in the compose file, not the workspace processes; never write the values into the repository, logs or pages.\n", meta.Name, strings.Join(names, ", "), more),
+	)
 }

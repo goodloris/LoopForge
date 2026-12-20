@@ -62,7 +62,7 @@ esac
 	done := make(chan outcome, 1)
 	go func() {
 		inv := &domain.RunnerInvocation{Repositories: []domain.RunnerRepository{{CloneURL: repo, Ref: "main"}}}
-		result, err := d.previewDeploy(ctx, inv, domain.RunnerPreviewSpec{EnvID: envID, Host: envID + ".preview.test", Ref: "main"})
+		result, err := d.previewDeploy(ctx, inv, domain.RunnerPreviewSpec{EnvID: envID, Host: envID + ".preview.test", Ref: "main"}, previewCredential{})
 		done <- outcome{result, err}
 	}()
 

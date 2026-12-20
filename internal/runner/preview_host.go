@@ -217,6 +217,7 @@ func (d *Daemon) previewHostReport(ctx context.Context) *domain.RunnerPreviewHos
 		report.Error = d.cfg.PreviewCaddy + " is not running"
 	}
 	report.PublicAccess = d.previewAuth.publicAccess()
+	report.EnvFileRaw = d.composeEnvFileRaw(ctx)
 	switch {
 	case d.previewAuth.ready():
 		report.Verify = domain.PreviewVerifyListening

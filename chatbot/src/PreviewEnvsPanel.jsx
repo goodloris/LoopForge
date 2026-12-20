@@ -103,6 +103,15 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
             <code title={env.url}>{env.url}</code>
           )}
         </dd>
+        {env.credential ? (
+          <>
+            <dt>凭据</dt>
+            <dd>
+              {env.credential.deleted ? <span className="muted">已删除的凭据</span> : env.credential.name}
+              {env.deployedByName ? <span className="muted"> · 由 {env.deployedByName} 发布</span> : null}
+            </dd>
+          </>
+        ) : null}
         <dt>管理员账号</dt>
         <dd>
           {env.adminPassword ? (
@@ -122,6 +131,7 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
           )}
         </dd>
       </dl>
+      {env.credentialStale && live ? <p className="preview-envs-notice">凭据已变更，重新发布后生效</p> : null}
       {env.lastError ? <p className="preview-env-error">{env.lastError}</p> : null}
       {error ? (
         <p className="preview-env-error" role="alert">
@@ -162,7 +172,90 @@ export function previewDeployBody(branches) {
   return Object.keys(picked).length ? { branches: picked } : {};
 }
 
-export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readOnly = false }) {
+// openProjectCredentials opens the management page's 凭据管理 for the
+// project (the chat runs inside the Studio frame).
+function openProjectCredentials(projectId) {
+  if (window.parent !== window) {
+    window.parent.postMessage({ type: "agentflow-chat-open-view", view: "projectCredentials", projectId }, location.origin);
+  } else {
+    window.open("/#/projectCredentials", "_blank", "noopener");
+  }
+}
+
+// previewCredentialLabel is the toolbar text for the conversation's choice.
+export function previewCredentialLabel(choice) {
+  if (!choice) return "不注入凭据";
+  if (choice.deleted) return "已删除的凭据";
+  return choice.disabled ? `${choice.name}（已停用）` : choice.name;
+}
+
+// PreviewCredentialPicker chooses the one project credential the
+// conversation's previews inject. Only the conversation's creator may change
+// it; Main Bot uses it but cannot change it.
+function PreviewCredentialPicker({ sessionId, projectId, choice, canSelect, egressOff, onChanged }) {
+  const [options, setOptions] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!canSelect || !projectId) return undefined;
+    let alive = true;
+    api(`/api/projects/${encodeURIComponent(projectId)}/credentials`)
+      .then((data) => alive && setOptions(data.credentials || []))
+      .catch((reason) => alive && setError(`读取项目凭据失败：${reason.message}`));
+    return () => {
+      alive = false;
+    };
+  }, [canSelect, projectId]);
+  if (!canSelect) {
+    return choice ? <span className="preview-env-credential muted">凭据：{previewCredentialLabel(choice)}</span> : null;
+  }
+  const save = async (credentialId) => {
+    setSaving(true);
+    setError("");
+    try {
+      await api(`${sessionPath(sessionId)}/preview-credential`, { method: "PUT", body: JSON.stringify({ credentialId }) });
+      onChanged();
+    } catch (reason) {
+      setError(reason.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const current = choice?.id || "";
+  const known = (options || []).some((c) => c.id === current);
+  return (
+    <div className="preview-env-credential">
+      <label>
+        <span>凭据</span>
+        <select aria-label="预览凭据" value={current} disabled={saving || !options} onChange={(e) => save(e.target.value)}>
+          <option value="">不注入凭据</option>
+          {current && !known ? <option value={current}>{previewCredentialLabel(choice)}</option> : null}
+          {(options || []).map((c) => (
+            <option key={c.id} value={c.id} disabled={c.disabled}>
+              {c.name}（{c.variables?.length || 0} 个变量{c.disabled ? "，已停用" : ""}）
+            </option>
+          ))}
+        </select>
+      </label>
+      {options && !options.length ? (
+        <button type="button" className="preview-env-link" onClick={() => openProjectCredentials(projectId)}>
+          去凭据管理
+        </button>
+      ) : null}
+      <p className="preview-envs-notice">
+        只选择给预览准备的测试凭据：变量会进入预览容器，分支里的代码能读到它们。
+        {current && egressOff ? " 预览主机关闭了出站，容器无法访问外部服务。" : ""}
+      </p>
+      {error ? (
+        <p className="preview-env-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceRunId = "", readOnly = false }) {
   const [list, setList] = useState(null);
   const [deploying, setDeploying] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -249,6 +342,16 @@ export default function PreviewEnvsPanel({ sessionId, workspaceRunId = "", readO
           <HarnessIcon name="refresh" size={14} />
         </button>
       </div>
+      {list && !list.error && list.enabled !== false && projectId && !readOnly ? (
+        <PreviewCredentialPicker
+          sessionId={sessionId}
+          projectId={projectId}
+          choice={list.previewCredential || null}
+          canSelect={!!list.canSelectCredential}
+          egressOff={!list.egress}
+          onChanged={load}
+        />
+      ) : null}
       {choiceList.length ? (
         <div className="preview-envs-choice" role="group" aria-label="选择要发布的分支">
           <p className="preview-envs-notice">以下仓库有多个已推送分支，请为每个仓库选择要发布的分支：</p>

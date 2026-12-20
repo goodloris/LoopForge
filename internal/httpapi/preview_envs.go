@@ -40,6 +40,12 @@ func (h *previewEnvHandlers) redactForOutsider(c *gin.Context, env *domain.Previ
 		return
 	}
 	env.AdminPassword = ""
+	// Credential variable names are project content.
+	if env.Credential != nil {
+		ref := *env.Credential
+		ref.Variables = nil
+		env.Credential = &ref
+	}
 	if runes := []rune(env.LastError); len(runes) > previewEnvOutsiderErrorRunes {
 		env.LastError = string(runes[:previewEnvOutsiderErrorRunes]) + "…"
 	}
@@ -79,17 +85,36 @@ type previewEnvList struct {
 	Reason    string                      `json:"reason,omitempty"`
 	AdminUser string                      `json:"adminUser"`
 	Items     []domain.PreviewEnvironment `json:"items"`
+	// PreviewCredential is the conversation's preview credential choice
+	// (conversation lists only; absent when none). CanSelectCredential is set
+	// for the conversation's creator, the only one who may change it.
+	PreviewCredential *domain.PreviewCredentialRef `json:"previewCredential,omitempty"`
+	// Egress is the preview host's outbound switch for new deploys.
+	Egress              bool `json:"egress"`
+	CanSelectCredential bool `json:"canSelectCredential,omitempty"`
 }
 
 func (h *previewEnvHandlers) list(c *gin.Context, items []domain.PreviewEnvironment) {
+	h.respondList(c, items, nil, previewEnvList{})
+}
+
+// respondList answers an environment list. session is the conversation
+// listing them (nil for run and requirement lists); extra carries the
+// conversation's credential fields.
+func (h *previewEnvHandlers) respondList(c *gin.Context, items []domain.PreviewEnvironment, session *domain.AssistantSession, extra previewEnvList) {
 	if items == nil {
 		items = []domain.PreviewEnvironment{}
 	}
+	h.decorateCredentials(c, items, session)
 	for i := range items {
 		h.redactForOutsider(c, &items[i])
 	}
-	reason := h.engine.ComposePreview().Problem()
-	c.JSON(http.StatusOK, previewEnvList{Enabled: reason == "", Public: reason == "" && h.publicOn(), Reason: reason, AdminUser: engine.PreviewAdminUser, Items: items})
+	cfg := h.engine.ComposePreview()
+	reason := cfg.Problem()
+	out := extra
+	out.Egress = cfg.Egress
+	out.Enabled, out.Public, out.Reason, out.AdminUser, out.Items = reason == "", reason == "" && h.publicOn(), reason, engine.PreviewAdminUser, items
+	c.JSON(http.StatusOK, out)
 }
 
 // publicOn reports whether preview URLs currently open without a ticket.
@@ -260,7 +285,13 @@ func (h *previewEnvHandlers) conversationEnvs(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
 		return
 	}
-	h.list(c, h.repo.PreviewEnvironmentsByConversation(s.ID, s.IssueID))
+	var extra previewEnvList
+	if s.PreviewCredentialID != "" {
+		meta, found, err := h.repo.ProjectCredential(c.Request.Context(), s.ProjectID, s.PreviewCredentialID)
+		extra.PreviewCredential = previewCredentialRef(s.PreviewCredentialID, meta, found && err == nil)
+	}
+	extra.CanSelectCredential = s.UserID == user.ID && user.ID > 0 && s.ProjectID != "" && sessionSupportsProjectCredentials(s)
+	h.respondList(c, h.repo.PreviewEnvironmentsByConversation(s.ID, s.IssueID), &s, extra)
 }
 
 // deployConversation publishes the conversation workspace's pushed branches
@@ -307,6 +338,11 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "对话借用了 LOOP 工作区，发布预览会推送 LOOP 的工作分支，需要项目写权限"})
 		return
 	}
+	credentialID, status, problem := h.conversationPreviewCredential(c, s, user.ID)
+	if problem != "" {
+		c.JSON(status, gin.H{"error": problem, "code": "preview_credential"})
+		return
+	}
 	var body struct {
 		Branch string `json:"branch"`
 		// Branches picks the branch per repository id (several ambiguous
@@ -332,7 +368,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		var startErr error
 		result, startErr = h.engine.StartConversationPreview(context.WithoutCancel(c.Request.Context()), engine.ConversationPreviewRequest{
 			ConversationID: s.ID, ProjectID: s.ProjectID, IssueID: s.IssueID, WorkspaceRunID: s.WorkspaceRunID,
-			RequesterID: user.ID, Repositories: repos, Branch: body.Branch, Branches: body.Branches, Checkouts: h.assistant.workspaceCheckouts,
+			RequesterID: user.ID, CredentialID: credentialID, Repositories: repos, Branch: body.Branch, Branches: body.Branches, Checkouts: h.assistant.workspaceCheckouts,
 		})
 		return startErr
 	})
@@ -356,6 +392,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		c.JSON(status, response)
 		return
 	}
+	h.decorateCredentials(c, result.Items, nil)
 	for i := range result.Items {
 		h.redactForOutsider(c, &result.Items[i])
 	}

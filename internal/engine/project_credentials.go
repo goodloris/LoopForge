@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"agentflow/internal/domain"
@@ -37,4 +38,49 @@ func (e *Engine) requireProjectCredentialRunner(workflow domain.WorkflowDefiniti
 		return fmt.Errorf("执行机器需升级至 %s 才能使用项目凭据", domain.RunnerVersionProjectCredentials)
 	}
 	return nil
+}
+
+// ResolvePreviewCredentialEnv decrypts the credential a claimed
+// preview_deploy task injects, re-checking at claim time that the task still
+// matches its environment's deploy claim on this runner and that the user
+// who started the deploy may still use the project's credentials. The kind
+// selects the runner's redaction rule.
+func (e *Engine) ResolvePreviewCredentialEnv(ctx context.Context, task domain.RunnerTask, runner domain.Runner) (map[string]string, string, error) {
+	if len(task.ProjectCredentialIDs) == 0 {
+		return nil, "", nil
+	}
+	if task.Preview == nil || len(task.ProjectCredentialIDs) != 1 {
+		return nil, "", fmt.Errorf("预览任务的凭据绑定无效")
+	}
+	env, ok := e.repo.PreviewEnvironment(task.Preview.EnvID)
+	if !ok || env.Status != domain.PreviewEnvDeploying || env.RunnerID != runner.ID || task.RunnerID != runner.ID ||
+		env.CredentialID == "" || env.CredentialID != task.ProjectCredentialIDs[0] {
+		return nil, "", fmt.Errorf("预览环境的凭据选择已变化，请重新发布")
+	}
+	if reason := runner.PreviewCredentialsUnsupportedReason(); reason != "" {
+		return nil, "", errors.New(reason)
+	}
+	meta, found, err := e.repo.ProjectCredential(ctx, env.ProjectID, env.CredentialID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !found {
+		return nil, "", fmt.Errorf("本次发布选定的预览凭据已删除，请在预览面板重新选择后发布")
+	}
+	if meta.Disabled {
+		return nil, "", fmt.Errorf("预览凭据「%s」已停用", meta.Name)
+	}
+	project, found := e.repo.Project(env.ProjectID)
+	user, signedIn := e.repo.User(env.DeployedBy)
+	if !found || !signedIn {
+		return nil, "", fmt.Errorf("预览的发布人已无权使用项目凭据")
+	}
+	if use, _ := domain.ProjectCredentialAccess(project, user.ID, e.repo.IsPlatformAdmin(user.LoginName)); !use {
+		return nil, "", fmt.Errorf("发布人 %s 已无权使用项目凭据「%s」", user.LoginName, meta.Name)
+	}
+	values, meta, err := e.repo.ResolvePreviewCredentialEnv(ctx, env.ProjectID, env.CredentialID)
+	if err != nil {
+		return nil, "", err
+	}
+	return values, meta.Kind, nil
 }

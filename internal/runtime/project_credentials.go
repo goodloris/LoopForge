@@ -66,6 +66,13 @@ func projectCommandEnvironment(ctx context.Context, command CommandSpec, profile
 	return command, nil
 }
 
+// ProjectCredentialRedactor is projectCredentialRedactor for callers outside
+// the runtime (compose preview reports); nil when env is empty. It works on
+// one line at a time.
+func ProjectCredentialRedactor(env map[string]string) func(string) string {
+	return projectCredentialRedactor(env)
+}
+
 // projectCredentialRedactor filters command output before it is streamed or
 // saved. Escaped values matter for CLI events that carry JSON strings.
 func projectCredentialRedactor(env map[string]string) func(string) string {

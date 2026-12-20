@@ -245,6 +245,10 @@ type AssistantSession struct {
 	UpdatedAt          time.Time          `json:"updatedAt"`
 
 	ProjectCredentialIDs []string `json:"projectCredentialIds,omitempty"`
+	// PreviewCredentialID is the project credential the conversation's
+	// creator chose to inject into its compose previews; empty injects none.
+	// Only the dedicated setter changes it (never a transcript save or a tool).
+	PreviewCredentialID string `json:"previewCredentialId,omitempty"`
 	// ProjectCredentialObservations are server-owned and contain metadata only.
 	ProjectCredentialObservations map[string]AssistantProjectCredentialObservation `json:"-"`
 }

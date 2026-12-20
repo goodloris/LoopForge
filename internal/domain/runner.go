@@ -218,6 +218,31 @@ const RunnerVersionUpstreamMainSync = "0.16.0"
 // fork-only 0.14.x ones.
 const RunnerVersionUpstreamV045Sync = "0.17.0"
 
+// RunnerVersionPreviewCredentials is the first runner that injects a project
+// credential into a compose preview as an env file (format: raw) and as
+// compose interpolation variables. It is fork-only and builds on
+// RunnerVersionUpstreamV045Sync.
+const RunnerVersionPreviewCredentials = "0.17.1"
+
+// PreviewCredentialsUnsupportedReason is the hint shown when a deploy with a
+// preview credential targets a runner that cannot inject it; empty when it can.
+// A preview host that reports its edge status (--preview-host) must also have
+// found env_file format: raw in its Docker Compose; a manually configured host
+// checks that itself during the deploy.
+func (r Runner) PreviewCredentialsUnsupportedReason() string {
+	if !versionAtLeast(r.RunnerVersion, RunnerVersionPreviewCredentials) {
+		version := strings.TrimSpace(r.RunnerVersion)
+		if version == "" {
+			version = "未知"
+		}
+		return fmt.Sprintf("预览主机版本 %s 过低，需升级至 %s 及以上才能注入预览凭据", version, RunnerVersionPreviewCredentials)
+	}
+	if r.PreviewHost != nil && !r.PreviewHost.EnvFileRaw {
+		return "预览主机的 Docker Compose 不支持 env_file 的 format: raw，请升级 Docker Compose 后再注入预览凭据"
+	}
+	return ""
+}
+
 // forkRunnerUpstreamBase returns the upstream runner version a fork runner
 // older than RunnerVersionUpstreamV045Sync was built on, or "" for any other
 // version: 0.14.x predates the v0.4.3 sync (upstream v0.4.2's 0.11.2), 0.15.x
@@ -670,6 +695,9 @@ type RunnerTask struct {
 	// ProjectCredentialEnv is filled after an authenticated claim. It is not
 	// part of the persisted runner task payload.
 	ProjectCredentialEnv map[string]string `json:"projectCredentialEnv,omitempty"`
+	// ProjectCredentialKind is filled with ProjectCredentialEnv for a
+	// preview_deploy; it picks the runner's redaction rule. Not persisted.
+	ProjectCredentialKind string `json:"projectCredentialKind,omitempty"`
 	// Sandbox is the workflow sandbox definition resolved by the control
 	// plane. The runner creates it locally so Docker/seatbelt/bwrap isolation
 	// lives on the same machine that executes the Agent CLI.
@@ -769,6 +797,7 @@ func (s *RunnerSandboxSpec) UnmarshalJSON(raw []byte) error {
 // The authenticated claiming runner receives the original task payload.
 func PublicRunnerTask(task RunnerTask) RunnerTask {
 	task.GitSSHKnownHosts = nil
+	task.ProjectCredentialEnv, task.ProjectCredentialKind = nil, ""
 	if task.PreviewArchive != nil {
 		copySpec := *task.PreviewArchive
 		copySpec.UploadToken = ""

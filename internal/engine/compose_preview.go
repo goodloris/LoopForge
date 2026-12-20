@@ -314,6 +314,9 @@ type composePreviewOwner struct {
 	RunID          string // last_run_id and the run telemetry goes to
 	NodeID         string // telemetry node; empty for conversations
 	UserID         int64
+	// CredentialID is the project credential this deploy injects (stored on
+	// the environment with the claim); empty injects none.
+	CredentialID string
 }
 
 // envID keys environments by requirement, then conversation, then run, so
@@ -447,6 +450,7 @@ func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOw
 		ID: envID, ProjectID: owner.ProjectID, IssueID: strings.TrimSpace(owner.IssueID), ConversationID: owner.ConversationID,
 		RepositoryID: t.Repo.RepositoryID, RunnerID: runner.ID, LastRunID: owner.RunID, Branch: t.Branch,
 		URL: cfg.URL(envID), AdminPassword: password,
+		CredentialID: owner.CredentialID, DeployedBy: owner.UserID,
 	}
 	var env domain.PreviewEnvironment
 	var claimed bool
@@ -522,6 +526,11 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 	}
 	if useSSH {
 		task.Invocation.GitSSHUserID = owner.UserID
+	}
+	// Only the id travels with the task; the claim loop resolves the values
+	// for this environment's deployer (ResolvePreviewCredentialEnv).
+	if env.CredentialID != "" {
+		task.ProjectCredentialIDs = []string{env.CredentialID}
 	}
 	final, err := e.runPreviewTask(ctx, task, composePreviewDeployTimeout)
 	if err == nil {

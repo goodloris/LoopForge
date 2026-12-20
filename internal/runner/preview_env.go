@@ -46,6 +46,9 @@ type previewState struct {
 	// a redeploy of the same SHA with a different value is not a no-op.
 	// Missing in older state files, which reads as off (the old behaviour).
 	AllowEgress bool `json:"allowEgress,omitempty"`
+	// EnvDigest identifies the injected preview credential (previewEnvDigest);
+	// empty for none and in older state files.
+	EnvDigest string `json:"envDigest,omitempty"`
 	// AnonymousVolumes are volumes the containers got from an image VOLUME
 	// (e.g. postgres). They carry no compose or lf.preview label, so
 	// `down -v` does not reliably remove them; teardown does by name.
@@ -76,7 +79,11 @@ func (d *Daemon) executePreviewDeploy(ctx context.Context, task domain.RunnerTas
 		if err := d.requirePreviewHostReady(ctx); err != nil {
 			return domain.RunnerPreviewResult{}, err
 		}
-		return d.previewDeploy(ctx, task.Invocation, spec)
+		cred := previewCredential{env: task.ProjectCredentialEnv, kind: task.ProjectCredentialKind}
+		if len(task.ProjectCredentialIDs) > 0 && len(cred.env) == 0 {
+			return domain.RunnerPreviewResult{}, errors.New("未收到预览凭据")
+		}
+		return d.previewDeploy(ctx, task.Invocation, spec, cred)
 	})
 }
 
@@ -135,13 +142,14 @@ func previewExecResult(ctx context.Context, result domain.RunnerPreviewResult, e
 
 // previewDeployUnchanged reports whether a deploy may be skipped: the
 // environment is ready at the same SHA and host and was deployed with the
-// same egress switch. A changed switch must regenerate the override.
-func previewDeployUnchanged(state previewState, spec domain.RunnerPreviewSpec) bool {
+// same egress switch and the same injected credential (envDigest, empty for
+// none). A changed switch or credential must regenerate the override.
+func previewDeployUnchanged(state previewState, spec domain.RunnerPreviewSpec, envDigest string) bool {
 	return spec.SHA != "" && state.Status == domain.PreviewEnvReady && state.SHA == spec.SHA &&
-		state.Host == spec.Host && state.AllowEgress == spec.AllowEgress
+		state.Host == spec.Host && state.AllowEgress == spec.AllowEgress && state.EnvDigest == envDigest
 }
 
-func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation, spec domain.RunnerPreviewSpec) (domain.RunnerPreviewResult, error) {
+func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation, spec domain.RunnerPreviewSpec, cred previewCredential) (result domain.RunnerPreviewResult, err error) {
 	envID, started := spec.EnvID, time.Now()
 	base := d.previewDir(envID)
 	statePath := filepath.Join(base, "state.json")
@@ -150,7 +158,24 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if raw, err := os.ReadFile(statePath); err == nil {
 		stateFound = json.Unmarshal(raw, &state) == nil
 	}
-	if previewDeployUnchanged(state, spec) {
+	cred.env = previewInjectable(cred.env)
+	if len(cred.env) > 0 && !d.composeEnvFileRaw(ctx) {
+		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed, SHA: spec.SHA}, errors.New("预览主机的 Docker Compose 不支持 env_file 的 format: raw，请升级 Docker Compose 后再注入预览凭据")
+	}
+	envDigest, err := d.previewEnvDigest(cred.env)
+	if err != nil {
+		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed, SHA: spec.SHA}, fmt.Errorf("preview credential digest: %w", err)
+	}
+	// Everything reported back (errors, compose output, container logs)
+	// passes the credential redactor; state.json keeps no output.
+	redact := previewCredentialRedactor(cred)
+	defer func() {
+		result.LogsTail = redact(result.LogsTail)
+		if err != nil {
+			err = errors.New(redact(err.Error()))
+		}
+	}()
+	if previewDeployUnchanged(state, spec, envDigest) {
 		if _, err := os.Stat(d.previewRoutePath(envID)); err == nil {
 			return domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: state.SHA}, nil
 		}
@@ -160,10 +185,12 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	// the recorded one until this deploy runs `up`, then the requested one.
 	// A failed state keeps it, so the next deploy still sees a change.
 	deployedEgress := state.AllowEgress
+	// deployedDigest follows deployedEgress for the injected credential.
+	deployedDigest := state.EnvDigest
 	// The error reads: reason, container status and logs, then trailer
 	// (the shortened compose output, mostly build log).
 	failedWith := func(sha, logs string, err error, trailer string) (domain.RunnerPreviewResult, error) {
-		writePreviewState(statePath, previewState{Status: domain.PreviewEnvFailed, SHA: sha, Host: spec.Host, AllowEgress: deployedEgress, AnonymousVolumes: anonymous})
+		writePreviewState(statePath, previewState{Status: domain.PreviewEnvFailed, SHA: sha, Host: spec.Host, AllowEgress: deployedEgress, EnvDigest: deployedDigest, AnonymousVolumes: anonymous})
 		if logs != "" {
 			err = fmt.Errorf("%w\n%s", err, logs)
 		}
@@ -208,7 +235,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if composeFile == "" {
 		return failed(sha, "", fmt.Errorf("compose file %s not found at %s", strings.Join(slices.Compact(candidates), " or "), sha))
 	}
-	env := previewComposeEnv(envID, spec.Env, os.Environ())
+	env := previewComposeEnv(envID, previewInterpolationEnv(cred.env, spec.Env), os.Environ())
 	project := previewProject(envID)
 	out, err := previewDockerStdout(ctx, env, "compose", "-p", project, "-f", composeFile, "config", "--format", "json", "--no-normalize")
 	if err != nil {
@@ -222,7 +249,18 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if len(problems) > 0 {
 		return failed(sha, "", fmt.Errorf("compose preview validation failed:\n  - %s", strings.Join(problems, "\n  - ")))
 	}
-	override, err := previewComposeOverride(envID, target, spec.AllowEgress)
+	envFile := ""
+	if len(cred.env) > 0 {
+		path, cleanup, err := writePreviewEnvFile(base, cred.env)
+		if err != nil {
+			return failed(sha, "", fmt.Errorf("write preview credential env file: %w", err))
+		}
+		// Containers keep their environment after up; nothing reads the file
+		// later (teardown only uses -p), so it never outlives the deploy.
+		defer cleanup()
+		envFile = path
+	}
+	override, err := previewComposeOverride(envID, target, spec.AllowEgress, envFile)
 	if err != nil {
 		return failed(sha, "", err)
 	}
@@ -241,7 +279,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if recreate {
 		log.Printf("preview %s: network configuration changed (egress %v), recreating containers", envID, spec.AllowEgress)
 	}
-	deployedEgress = spec.AllowEgress
+	deployedEgress, deployedDigest = spec.AllowEgress, envDigest
 	upOut, upErr := previewDocker(ctx, env, previewUpArgs(project, composeFile, overrideFile, recreate)...)
 	// Record image-VOLUME volumes now, while the containers exist, even
 	// when up failed: a teardown after a crash still finds them.
@@ -257,7 +295,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if err := d.writePreviewRoute(ctx, spec.Host, envID, target.Port); err != nil {
 		return failed(sha, logs, err)
 	}
-	writePreviewState(statePath, previewState{Status: domain.PreviewEnvReady, SHA: sha, Host: spec.Host, Port: target.Port, AllowEgress: spec.AllowEgress, AnonymousVolumes: anonymous})
+	writePreviewState(statePath, previewState{Status: domain.PreviewEnvReady, SHA: sha, Host: spec.Host, Port: target.Port, AllowEgress: spec.AllowEgress, EnvDigest: envDigest, AnonymousVolumes: anonymous})
 	return domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: sha, Seconds: int(time.Since(started).Seconds()), LogsTail: logs}, nil
 }
 

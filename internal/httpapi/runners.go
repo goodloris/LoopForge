@@ -1184,23 +1184,30 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		}
 		for {
 			task, claimed, err := h.repo.ClaimRunnerTask(runner.ID, input.AvailableRuntimes, time.Now().UTC(), runnerTaskLeaseTTL)
-			if err != nil || !claimed || task.Sandbox == nil {
+			if err != nil || !claimed {
 				return task, claimed, err
 			}
-			profile := task.Sandbox.Profile
+			if task.Sandbox == nil && (task.Action != domain.RunnerTaskActionPreviewDeploy || len(task.ProjectCredentialIDs) == 0) {
+				return task, claimed, nil
+			}
 			switch {
-			case profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
+			case task.Sandbox == nil:
+				// A compose preview deploy with a preview credential: resolve
+				// it for the environment's deployer, on this preview host.
+				task.ProjectCredentialEnv, task.ProjectCredentialKind, err = h.engine.ResolvePreviewCredentialEnv(c.Request.Context(), task, runner)
+			case task.Sandbox.Profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
 				err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
-			case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
+			case task.Sandbox.Profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
 				err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 			case task.RunID != "" && task.Action == "":
-				err = domain.ValidateFrozenSandbox(profile)
+				err = domain.ValidateFrozenSandbox(task.Sandbox.Profile)
 				if err == nil {
 					task.ProjectCredentialEnv, err = h.runnerTaskProjectCredentialEnv(c.Request.Context(), task, runner)
 				}
 			}
 			if err != nil {
-				// Finish the task before sending an unusable sandbox to the runner.
+				// Finish the task before sending an unusable sandbox or an
+				// unresolvable preview credential to the runner.
 				if finishErr := h.repo.CompleteRunnerTask(task.ID, runner.ID, domain.RunnerTaskFailed, nil, "", err.Error(), nil, nil, time.Now().UTC()); finishErr != nil {
 					return domain.RunnerTask{}, false, finishErr
 				}

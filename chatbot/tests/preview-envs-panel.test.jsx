@@ -179,3 +179,40 @@ test("links the URL directly while public access is on", async () => {
   expect(previewEnvDirectURL({ ...ready, status: "deploying" }, true)).toBe("");
   expect(previewEnvDirectURL({ ...ready, url: "javascript:x" }, true)).toBe("");
 });
+
+test("the conversation creator chooses the preview credential and the card shows what was injected", async () => {
+  let choice = null;
+  const calls = mockFetch({
+    "GET /api/assistant/sessions/conv-c/preview-envs": () => [200, {
+      enabled: true, adminUser: "preview", canSelectCredential: true, egress: false, previewCredential: choice,
+      items: [{ ...ready, credential: { id: "cred-old", name: "旧凭据", variables: ["A"] }, deployedByName: "张三", credentialStale: !!choice }],
+    }],
+    "GET /api/projects/proj-1/credentials": [200, { credentials: [
+      { id: "cred-1", name: "北包包", kind: "env-file", variables: ["API_KEY", "DB_URL"] },
+      { id: "cred-2", name: "停用的", kind: "token", variables: ["T"], disabled: true },
+    ] }],
+    "PUT /api/assistant/sessions/conv-c/preview-credential": () => {
+      choice = { id: "cred-1", name: "北包包", variables: ["API_KEY", "DB_URL"] };
+      return [200, { previewCredentialId: "cred-1" }];
+    },
+  });
+  render(<PreviewEnvsPanel sessionId="conv-c" projectId="proj-1" workspaceRunId="ws" />);
+  expect(await screen.findByText("旧凭据")).toBeInTheDocument();
+  expect(screen.getByText(/由 张三 发布/)).toBeInTheDocument();
+  const select = await screen.findByRole("combobox", { name: "预览凭据" });
+  await waitFor(() => expect(select).toBeEnabled());
+  expect(screen.getByRole("option", { name: /停用的/ })).toBeDisabled();
+  fireEvent.change(select, { target: { value: "cred-1" } });
+  await waitFor(() => expect(calls).toContain("PUT /api/assistant/sessions/conv-c/preview-credential"));
+  expect(await screen.findByText("凭据已变更，重新发布后生效")).toBeInTheDocument();
+  expect(screen.getByText(/预览主机关闭了出站/)).toBeInTheDocument();
+});
+
+test("others see the preview credential read-only", async () => {
+  mockFetch({
+    "GET /api/assistant/sessions/conv-o/preview-envs": [200, { enabled: true, items: [], previewCredential: { id: "c", name: "北包包" }, canSelectCredential: false }],
+  });
+  render(<PreviewEnvsPanel sessionId="conv-o" projectId="proj-1" workspaceRunId="ws" />);
+  expect(await screen.findByText("凭据：北包包")).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "预览凭据" })).toBeNull();
+});
