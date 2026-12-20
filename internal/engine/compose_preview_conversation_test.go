@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,13 +109,17 @@ func TestConversationComposePreview(t *testing.T) {
 	}
 	fail = false
 
-	// Bound to a requirement: the SOP's environment id and URL.
+	// Linked to a requirement later (Main Bot registering a PR): the
+	// conversation workspace keeps its own environment and URL.
 	res, err = e.StartConversationPreview(ctx, request("issue-1"))
-	if err != nil || len(res.Items) != 1 || res.Items[0].ID != domain.PreviewEnvID("issue-1", "repo-a") || res.Items[0].IssueID != "issue-1" {
+	if err != nil || len(res.Items) != 1 || res.Items[0].ID != envID || res.Items[0].IssueID != "" || res.Items[0].URL != cfg.URL(envID) {
 		t.Fatalf("bound start = %+v %v", res, err)
 	}
 	gate <- struct{}{}
-	waitPreviewStatus(t, e, res.Items[0].ID, domain.PreviewEnvReady)
+	waitPreviewStatus(t, e, envID, domain.PreviewEnvReady)
+	if _, ok := st.PreviewEnvironment(domain.PreviewEnvID("issue-1", "repo-a")); ok {
+		t.Fatal("linking a requirement created a second environment")
+	}
 
 	// No compose file in the pushed commit: nothing is claimed.
 	root = cloneAt(t, bare, "without")
@@ -571,5 +576,141 @@ func TestConversationPreviewBranchesPerRepository(t *testing.T) {
 	}
 	if err != nil || got["repo-web"] != "with" || got["repo-api"] != "api-alt" {
 		t.Fatalf("mixed = %v %v", got, err)
+	}
+}
+
+// A conversation that ended up with two environments for one repository
+// (one keyed by the conversation, one by the requirement Main Bot linked)
+// keeps publishing to the one it deployed last, whichever key it has, and
+// keeps its URL and password. The leftover goes only once the pinned one is
+// ready: after a failed deploy the conversation still has a working preview.
+// An environment an SOP run redeployed since, before the publish or while it
+// deployed, is the SOP's and is left alone.
+func TestConversationPreviewKeepsPinnedEnvironment(t *testing.T) {
+	convKey, issueKey := domain.PreviewEnvID("conv-pin", "repo-a"), domain.PreviewEnvID("issue-pin", "repo-a")
+	for name, tc := range map[string]struct {
+		newer, older string
+		takeover     bool // an SOP run redeploys the leftover during the deploy
+	}{
+		"requirement key deployed last":  {newer: issueKey, older: convKey},
+		"conversation key deployed last": {newer: convKey, older: issueKey},
+		"leftover taken over by an SOP":  {newer: convKey, older: issueKey, takeover: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, st := cvEEngine(t)
+			cfg := previewTestConfig()
+			e.SetComposePreview(cfg)
+			if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+				t.Fatal(err)
+			}
+			bare, withSHA, _ := previewTestRepo(t)
+			var failDeploy, takeover atomic.Bool
+			fake := startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
+				if task.Action == domain.RunnerTaskActionPreviewTeardown {
+					raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvDestroyed})
+					return domain.RunnerTaskSuccess, string(raw), ""
+				}
+				if failDeploy.Load() {
+					return domain.RunnerTaskFailed, "", "compose up: boom"
+				}
+				if takeover.Load() && task.Preview.EnvID == tc.newer {
+					// An SOP run of the requirement redeploys the leftover
+					// through the regular claim while this deploy runs.
+					sopEnv := domain.PreviewEnvironment{ID: tc.older, ProjectID: "proj", IssueID: "issue-pin", RepositoryID: "repo-a", RunnerID: cfg.RunnerID, LastRunID: "sop-pin", Branch: "with", URL: cfg.URL(tc.older), AdminPassword: "x"}
+					if _, ok, err := st.ClaimPreviewEnvironmentDeploy(sopEnv, "sop-nonce", time.Now().Add(-time.Hour)); err != nil || !ok {
+						t.Errorf("SOP claim = %v %v", ok, err)
+					}
+					if ok, err := st.FinishPreviewEnvironmentDeploy(tc.older, "sop-nonce", domain.PreviewEnvReady, task.Preview.SHA, ""); err != nil || !ok {
+						t.Errorf("SOP finish = %v %v", ok, err)
+					}
+				}
+				raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
+				return domain.RunnerTaskSuccess, string(raw), ""
+			})
+			ws := domain.Run{ID: "ws-pin", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{},
+				ExecutionContext: domain.TelemetryContext{ProjectID: "proj", IssueID: "issue-pin", ResponsibleUserID: 1}}
+			sop := domain.Run{ID: "sop-pin", Status: "succeeded", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "proj", IssueID: "issue-sop"}}
+			for _, run := range []domain.Run{ws, sop} {
+				if err := st.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := time.Now().UTC()
+			sopKey := domain.PreviewEnvID("issue-sop", "repo-b")
+			issueOf := map[string]string{convKey: "", issueKey: "issue-pin"}
+			for _, env := range []domain.PreviewEnvironment{
+				{ID: tc.older, RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-2 * time.Hour)},
+				{ID: tc.newer, RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-time.Hour), AdminPassword: "kept-pw"},
+				{ID: sopKey, IssueID: "issue-sop", RepositoryID: "repo-b", LastRunID: sop.ID, DeployedAt: now},
+			} {
+				if env.IssueID == "" {
+					env.IssueID = issueOf[env.ID]
+				}
+				env.ProjectID, env.ConversationID, env.RunnerID, env.Status, env.URL = "proj", "conv-pin", cfg.RunnerID, domain.PreviewEnvReady, cfg.URL(env.ID)
+				if err := repo.SeedPreviewEnvironment(st, env, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pins, superseded := e.conversationEnvPins("conv-pin")
+			if len(pins) != 1 || pins["repo-a"] != tc.newer || len(superseded["repo-a"]) != 1 || superseded["repo-a"][0].ID != tc.older {
+				t.Fatalf("pins = %v superseded = %v", pins, superseded)
+			}
+			root := cloneAt(t, bare, "with")
+			publish := func() {
+				t.Helper()
+				res, err := e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: "conv-pin", ProjectID: "proj", IssueID: "issue-pin", WorkspaceRunID: ws.ID, RequesterID: 1,
+					Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
+					Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) {
+						return gitwork.Checkouts(ctx, root), nil
+					}})
+				if err != nil || len(res.Items) != 1 || res.Items[0].ID != tc.newer {
+					t.Fatalf("start = %+v %v", res, err)
+				}
+			}
+
+			// A failed deploy keeps the leftover: it is the preview that works.
+			failDeploy.Store(true)
+			publish()
+			waitPreviewStatus(t, e, tc.newer, domain.PreviewEnvFailed)
+			noTeardownFor := func(id string, settle time.Duration) {
+				t.Helper()
+				for deadline := time.Now().Add(settle); ; time.Sleep(10 * time.Millisecond) {
+					for _, task := range fake.dispatched() {
+						if task.Action == domain.RunnerTaskActionPreviewTeardown && task.Preview.EnvID == id {
+							t.Fatalf("teardown dispatched for %s: %+v", id, task)
+						}
+					}
+					if time.Now().After(deadline) {
+						break
+					}
+				}
+				if env, _ := st.PreviewEnvironment(id); env.Status != domain.PreviewEnvReady {
+					t.Fatalf("%s = %+v", id, env)
+				}
+			}
+			noTeardownFor(tc.older, 300*time.Millisecond)
+
+			// A ready deploy keeps the pinned URL and password and removes the leftover.
+			failDeploy.Store(false)
+			takeover.Store(tc.takeover)
+			publish()
+			ready := waitPreviewStatus(t, e, tc.newer, domain.PreviewEnvReady)
+			if ready.SHA != withSHA || ready.URL != cfg.URL(tc.newer) || ready.AdminPassword != "kept-pw" || ready.IssueID != "" || ready.Branch != "with" {
+				t.Fatalf("pinned env = %+v", ready)
+			}
+			if tc.takeover {
+				noTeardownFor(tc.older, 300*time.Millisecond)
+			} else {
+				waitPreviewStatus(t, e, tc.older, domain.PreviewEnvDestroyed)
+			}
+			if env, _ := st.PreviewEnvironment(sopKey); env.Status != domain.PreviewEnvReady {
+				t.Fatalf("SOP environment = %+v", env)
+			}
+			for _, task := range fake.dispatched() {
+				if task.Preview.EnvID == sopKey {
+					t.Fatalf("SOP environment touched: %+v", task)
+				}
+			}
+		})
 	}
 }

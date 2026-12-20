@@ -278,3 +278,109 @@ func TestAssistantSessionPresence(t *testing.T) {
 		t.Fatalf("archived = %v %v %v", exists, archived, err)
 	}
 }
+
+// A teardown of an environment as read is refused once anything claimed or
+// finished on it since: a deploy claim (new nonce, other last run), its
+// finish, a status change. Unchanged, it is claimed once.
+func TestClaimUnchangedPreviewEnvironmentTeardown(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	seed := func(id string) domain.PreviewEnvironment {
+		t.Helper()
+		env := domain.PreviewEnvironment{ID: id, ProjectID: "p", ConversationID: "c", RepositoryID: "r", RunnerID: "rn", LastRunID: "ws", Status: domain.PreviewEnvReady, URL: "http://u"}
+		if err := SeedPreviewEnvironment(s, env, "n0"); err != nil {
+			t.Fatal(err)
+		}
+		read, _ := s.PreviewEnvironment(id)
+		if read.ClaimNonce != "n0" {
+			t.Fatalf("read nonce = %q", read.ClaimNonce)
+		}
+		return read
+	}
+	claim := func(observed domain.PreviewEnvironment) bool {
+		t.Helper()
+		_, ok, err := s.ClaimUnchangedPreviewEnvironmentTeardown(observed, "td")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	unchanged := seed("pe-unchanged")
+	if !claim(unchanged) {
+		t.Fatal("unchanged environment not claimed")
+	}
+	if env, _ := s.PreviewEnvironment(unchanged.ID); env.Status != domain.PreviewEnvDestroying || env.ClaimNonce != "td" {
+		t.Fatalf("claimed = %+v", env)
+	}
+	if claim(unchanged) {
+		t.Fatal("claimed twice")
+	}
+
+	// Redeployed by another run and back to ready: same status, new claim.
+	redeployed := seed("pe-redeployed")
+	again := redeployed
+	again.LastRunID, again.ConversationID, again.IssueID = "sop", "", "i"
+	if _, ok, err := s.ClaimPreviewEnvironmentDeploy(again, "n1", time.Now().Add(-time.Hour)); err != nil || !ok {
+		t.Fatalf("deploy claim = %v %v", ok, err)
+	}
+	if claim(redeployed) {
+		t.Fatal("claimed while another deploy runs")
+	}
+	if ok, err := s.FinishPreviewEnvironmentDeploy(redeployed.ID, "n1", domain.PreviewEnvReady, "sha", ""); err != nil || !ok {
+		t.Fatalf("deploy finish = %v %v", ok, err)
+	}
+	if claim(redeployed) {
+		t.Fatal("claimed after another run redeployed it")
+	}
+
+	// Same claim, changed status (a move failure recorded on it).
+	failed := seed("pe-failed")
+	if err := s.MarkPreviewEnvironmentFailed(failed.ID, "rn", "old host"); err != nil {
+		t.Fatal(err)
+	}
+	if claim(failed) {
+		t.Fatal("claimed after its status changed")
+	}
+
+	// Torn down and deployed again: back to ready with a new claim.
+	cycled := seed("pe-cycled")
+	if _, ok, err := s.ClaimPreviewEnvironmentTeardown(cycled.ID, "n2", time.Now(), time.Now()); err != nil || !ok {
+		t.Fatalf("teardown claim = %v %v", ok, err)
+	}
+	if ok, err := s.FinishPreviewEnvironmentTeardown(cycled.ID, "n2", true, ""); err != nil || !ok {
+		t.Fatalf("teardown finish = %v %v", ok, err)
+	}
+	if _, ok, err := s.ClaimPreviewEnvironmentDeploy(cycled, "n3", time.Now().Add(-time.Hour)); err != nil || !ok {
+		t.Fatalf("redeploy claim = %v %v", ok, err)
+	}
+	if ok, err := s.FinishPreviewEnvironmentDeploy(cycled.ID, "n3", domain.PreviewEnvReady, "sha", ""); err != nil || !ok {
+		t.Fatalf("redeploy finish = %v %v", ok, err)
+	}
+	if claim(cycled) {
+		t.Fatal("claimed after a teardown and a redeploy")
+	}
+
+	// Each predicate holds on its own: the same claim with another last run
+	// or conversation is refused.
+	for field, change := range map[string]func(*domain.PreviewEnvironment){
+		"last run":     func(env *domain.PreviewEnvironment) { env.LastRunID = "other" },
+		"conversation": func(env *domain.PreviewEnvironment) { env.ConversationID = "other" },
+	} {
+		observed := seed("pe-" + strings.ReplaceAll(field, " ", "-"))
+		change(&observed)
+		if claim(observed) {
+			t.Fatalf("claimed with another %s", field)
+		}
+	}
+
+	// Only ready or failed environments are torn down this way.
+	deploying := seed("pe-deploying")
+	deploying.Status = domain.PreviewEnvDeploying
+	if claim(deploying) {
+		t.Fatal("claimed a deploying environment")
+	}
+}

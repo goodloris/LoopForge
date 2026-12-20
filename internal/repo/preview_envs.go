@@ -21,7 +21,7 @@ func previewEnvFromRow(row previewEnvironmentRow) domain.PreviewEnvironment {
 	return domain.PreviewEnvironment{
 		ID: row.ID, ProjectID: row.ProjectID, IssueID: row.IssueID, ConversationID: row.ConversationID, RepositoryID: row.RepositoryID,
 		RunnerID: row.RunnerID, LastRunID: row.LastRunID, Branch: row.Branch, SHA: row.SHA,
-		Status: row.Status, URL: row.URL, AdminPassword: row.AdminPassword, LastError: row.LastError,
+		Status: row.Status, URL: row.URL, AdminPassword: row.AdminPassword, LastError: row.LastError, ClaimNonce: row.ClaimNonce,
 		CredentialID: row.CredentialID, DeployedBy: row.DeployedBy,
 		DeployedAt: timeOrZero(row.DeployedAt), DestroyedAt: timeOrZero(row.DestroyedAt),
 		CreatedAt: timeOrZero(row.Created), UpdatedAt: timeOrZero(row.Updated),
@@ -187,6 +187,31 @@ func (r *PreviewsRepo) ClaimPreviewEnvironmentTeardown(id, nonce string, teardow
 		return domain.PreviewEnvironment{}, false, result.Error
 	}
 	env, ok := r.PreviewEnvironment(id)
+	return env, ok, nil
+}
+
+// ClaimUnchangedPreviewEnvironmentTeardown moves observed to destroying for
+// the teardown attempt identified by nonce only while the row is exactly as
+// read: ready or failed, with the same status, claim, last run and
+// conversation. Any deploy or teardown claimed since writes a new claim nonce,
+// and a finished one changes the status, so either refuses the claim. It is
+// for removing an environment because of what it was when read (a superseded
+// conversation preview), never one that was redeployed meanwhile.
+func (r *PreviewsRepo) ClaimUnchangedPreviewEnvironmentTeardown(observed domain.PreviewEnvironment, nonce string) (domain.PreviewEnvironment, bool, error) {
+	if nonce == "" {
+		return domain.PreviewEnvironment{}, false, errors.New("claim nonce is required")
+	}
+	if observed.Status != domain.PreviewEnvReady && observed.Status != domain.PreviewEnvFailed {
+		return domain.PreviewEnvironment{}, false, nil
+	}
+	result := r.DB.Model(&previewEnvironmentRow{}).
+		Where("id = ? AND status = ? AND claim_nonce = ? AND last_run_id = ? AND conversation_id = ?",
+			strings.TrimSpace(observed.ID), observed.Status, observed.ClaimNonce, observed.LastRunID, observed.ConversationID).
+		Updates(map[string]any{"status": domain.PreviewEnvDestroying, "claim_nonce": nonce, "last_error": "", "updated_at": time.Now().UTC()})
+	if result.Error != nil || result.RowsAffected != 1 {
+		return domain.PreviewEnvironment{}, false, result.Error
+	}
+	env, ok := r.PreviewEnvironment(observed.ID)
 	return env, ok, nil
 }
 

@@ -317,11 +317,20 @@ type composePreviewOwner struct {
 	// CredentialID is the project credential this deploy injects (stored on
 	// the environment with the claim); empty injects none.
 	CredentialID string
+	// EnvIDs pins the environment per repository id: the one a conversation
+	// workspace already deploys to, so its URL survives the conversation
+	// being linked to a requirement later (conversationEnvPins).
+	EnvIDs map[string]string
 }
 
-// envID keys environments by requirement, then conversation, then run, so
-// a conversation bound to a requirement shares the SOP's environment and URL.
+// envID is the pinned environment, else keyed by requirement, then
+// conversation, then run, so an SOP rerun keeps its URL. A conversation that
+// borrowed an SOP workspace carries the requirement and shares the SOP's
+// environment; one in its own workspace carries none (StartConversationPreview).
 func (o composePreviewOwner) envID(repositoryID string) string {
+	if id := o.EnvIDs[repositoryID]; id != "" {
+		return id
+	}
 	key := strings.TrimSpace(o.IssueID)
 	if key == "" {
 		key = strings.TrimSpace(o.ConversationID)
@@ -668,6 +677,22 @@ func (e *Engine) StartPreviewTeardown(envID string) (domain.PreviewEnvironment, 
 	}
 	go func() { _ = e.teardownPreviewEnvironment(context.Background(), env, nonce) }()
 	return env, true, nil
+}
+
+// startUnchangedPreviewTeardown tears observed down in the background only
+// if the row is still as read (ClaimUnchangedPreviewEnvironmentTeardown).
+// It reports whether the teardown started.
+func (e *Engine) startUnchangedPreviewTeardown(observed domain.PreviewEnvironment) (bool, error) {
+	nonce, err := randomHex(16)
+	if err != nil {
+		return false, err
+	}
+	env, claimed, err := e.repo.ClaimUnchangedPreviewEnvironmentTeardown(observed, nonce)
+	if err != nil || !claimed {
+		return false, err
+	}
+	go func() { _ = e.teardownPreviewEnvironment(context.Background(), env, nonce) }()
+	return true, nil
 }
 
 // teardownPreviewEnvironment dispatches preview_teardown for a claimed

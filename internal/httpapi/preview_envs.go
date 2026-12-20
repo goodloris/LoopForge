@@ -265,6 +265,26 @@ func (h *previewEnvHandlers) destroy(c *gin.Context) {
 	c.JSON(http.StatusAccepted, current)
 }
 
+// previewConversationID is the conversation in the path. "current" (or an
+// empty id) names the conversation the request was made from: a tool call
+// the browser confirmed through /mcp carries it in the X-AgentFlow-Chat-Session
+// header, as Main Bot's own calls resolve it in callAssistantPlatform. Without
+// one "current" stays as is and the lookup answers that the session is missing.
+func previewConversationID(c *gin.Context) string {
+	id := strings.TrimSpace(c.Param("id"))
+	if id != "" && id != "current" {
+		return id
+	}
+	current, _ := c.Request.Context().Value(conversationSessionKey{}).(string)
+	if current == "" {
+		current = strings.TrimSpace(c.GetHeader(chatSessionHeader))
+	}
+	if current == "" {
+		return id
+	}
+	return current
+}
+
 // conversationEnvs lists a conversation's environments: those it deployed
 // and, when it is bound to a requirement, the requirement's (shared with its
 // SOP runs). Anyone who may read the conversation may list them; the admin
@@ -275,12 +295,13 @@ func (h *previewEnvHandlers) conversationEnvs(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
 		return
 	}
-	owner, _, _, err := h.assistant.conversationReadScope(c, c.Param("id"), user.ID)
+	id := previewConversationID(c)
+	owner, _, _, err := h.assistant.conversationReadScope(c, id, user.ID)
 	if err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		return
 	}
-	s, ok := h.repo.AssistantSession(owner, c.Param("id"))
+	s, ok := h.repo.AssistantSession(owner, id)
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
 		return
@@ -291,7 +312,31 @@ func (h *previewEnvHandlers) conversationEnvs(c *gin.Context) {
 		extra.PreviewCredential = previewCredentialRef(s.PreviewCredentialID, meta, found && err == nil)
 	}
 	extra.CanSelectCredential = s.UserID == user.ID && user.ID > 0 && s.ProjectID != "" && sessionSupportsProjectCredentials(s)
-	h.respondList(c, h.repo.PreviewEnvironmentsByConversation(s.ID, s.IssueID), &s, extra)
+	h.respondList(c, withoutSupersededEnvs(h.repo.PreviewEnvironmentsByConversation(s.ID, s.IssueID)), &s, extra)
+}
+
+// withoutSupersededEnvs keeps at most one destroyed environment per
+// repository, and none when the repository has another environment in
+// items: a conversation shows one environment per repository, a destroyed
+// one only while nothing replaced it.
+func withoutSupersededEnvs(items []domain.PreviewEnvironment) []domain.PreviewEnvironment {
+	live := map[string]bool{}
+	latestDestroyed := map[string]domain.PreviewEnvironment{}
+	for _, env := range items {
+		if env.Status != domain.PreviewEnvDestroyed {
+			live[env.RepositoryID] = true
+		} else if prev, ok := latestDestroyed[env.RepositoryID]; !ok || env.UpdatedAt.After(prev.UpdatedAt) {
+			latestDestroyed[env.RepositoryID] = env
+		}
+	}
+	out := items[:0:0]
+	for _, env := range items {
+		if env.Status == domain.PreviewEnvDestroyed && (live[env.RepositoryID] || latestDestroyed[env.RepositoryID].ID != env.ID) {
+			continue
+		}
+		out = append(out, env)
+	}
+	return out
 }
 
 // deployConversation publishes the conversation workspace's pushed branches
@@ -306,12 +351,13 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
 		return
 	}
-	owner, _, err := h.assistant.conversationScope(c, c.Param("id"), "", "", user.ID)
+	id := previewConversationID(c)
+	owner, _, err := h.assistant.conversationScope(c, id, "", "", user.ID)
 	if err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		return
 	}
-	s, ok := h.repo.AssistantSession(owner, c.Param("id"))
+	s, ok := h.repo.AssistantSession(owner, id)
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
 		return

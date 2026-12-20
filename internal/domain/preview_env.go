@@ -63,10 +63,13 @@ type PreviewEnvironment struct {
 	Credential      *PreviewCredentialRef `json:"credential,omitempty"`
 	DeployedByName  string                `json:"deployedByName,omitempty"`
 	CredentialStale bool                  `json:"credentialStale,omitempty"`
-	DeployedAt      time.Time             `json:"deployedAt,omitempty"`
-	DestroyedAt     time.Time             `json:"destroyedAt,omitempty"`
-	CreatedAt       time.Time             `json:"createdAt"`
-	UpdatedAt       time.Time             `json:"updatedAt"`
+	// ClaimNonce identifies the last deploy or teardown claim. Every claim
+	// writes a new one, so it tells whether the row changed since it was read.
+	ClaimNonce  string    `json:"-"`
+	DeployedAt  time.Time `json:"deployedAt,omitempty"`
+	DestroyedAt time.Time `json:"destroyedAt,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // PreviewCredentialRef is credential metadata shown with a preview; never
