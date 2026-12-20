@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -579,71 +580,131 @@ func TestConversationPreviewBranchesPerRepository(t *testing.T) {
 }
 
 // A conversation that ended up with two environments for one repository
-// (first keyed by the conversation, then by the requirement Main Bot linked)
-// keeps publishing to the one it deployed last, keeps its URL and password,
-// and the leftover goes. An environment an SOP run redeployed since is the
-// SOP's and is left alone.
+// (one keyed by the conversation, one by the requirement Main Bot linked)
+// keeps publishing to the one it deployed last, whichever key it has, and
+// keeps its URL and password. The leftover goes only once the pinned one is
+// ready: after a failed deploy the conversation still has a working preview.
+// An environment an SOP run redeployed since, before the publish or while it
+// deployed, is the SOP's and is left alone.
 func TestConversationPreviewKeepsPinnedEnvironment(t *testing.T) {
-	e, st := cvEEngine(t)
-	cfg := previewTestConfig()
-	e.SetComposePreview(cfg)
-	if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
-		t.Fatal(err)
-	}
-	bare, withSHA, _ := previewTestRepo(t)
-	fake := startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
-		status := domain.PreviewEnvReady
-		if task.Action == domain.RunnerTaskActionPreviewTeardown {
-			status = domain.PreviewEnvDestroyed
-		}
-		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: status, SHA: task.Preview.SHA})
-		return domain.RunnerTaskSuccess, string(raw), ""
-	})
-	ws := domain.Run{ID: "ws-pin", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{},
-		ExecutionContext: domain.TelemetryContext{ProjectID: "proj", IssueID: "issue-pin", ResponsibleUserID: 1}}
-	sop := domain.Run{ID: "sop-pin", Status: "succeeded", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "proj", IssueID: "issue-sop"}}
-	for _, run := range []domain.Run{ws, sop} {
-		if err := st.PutRun(run); err != nil {
-			t.Fatal(err)
-		}
-	}
-	now := time.Now().UTC()
 	convKey, issueKey := domain.PreviewEnvID("conv-pin", "repo-a"), domain.PreviewEnvID("issue-pin", "repo-a")
-	sopKey := domain.PreviewEnvID("issue-sop", "repo-b")
-	for _, env := range []domain.PreviewEnvironment{
-		{ID: convKey, ConversationID: "conv-pin", RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-2 * time.Hour)},
-		{ID: issueKey, IssueID: "issue-pin", ConversationID: "conv-pin", RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-time.Hour), AdminPassword: "kept-pw"},
-		{ID: sopKey, IssueID: "issue-sop", ConversationID: "conv-pin", RepositoryID: "repo-b", LastRunID: sop.ID, DeployedAt: now},
+	for name, tc := range map[string]struct {
+		newer, older string
+		takeover     bool // an SOP run redeploys the leftover during the deploy
+	}{
+		"requirement key deployed last":  {newer: issueKey, older: convKey},
+		"conversation key deployed last": {newer: convKey, older: issueKey},
+		"leftover taken over by an SOP":  {newer: convKey, older: issueKey, takeover: true},
 	} {
-		env.ProjectID, env.RunnerID, env.Status, env.URL = "proj", cfg.RunnerID, domain.PreviewEnvReady, cfg.URL(env.ID)
-		if err := repo.SeedPreviewEnvironment(st, env, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	pins, superseded := e.conversationEnvPins("conv-pin")
-	if len(pins) != 1 || pins["repo-a"] != issueKey || len(superseded["repo-a"]) != 1 || superseded["repo-a"][0] != convKey {
-		t.Fatalf("pins = %v superseded = %v", pins, superseded)
-	}
-	root := cloneAt(t, bare, "with")
-	res, err := e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: "conv-pin", ProjectID: "proj", IssueID: "issue-pin", WorkspaceRunID: ws.ID, RequesterID: 1,
-		Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
-		Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) {
-			return gitwork.Checkouts(ctx, root), nil
-		}})
-	if err != nil || len(res.Items) != 1 || res.Items[0].ID != issueKey {
-		t.Fatalf("start = %+v %v", res, err)
-	}
-	ready := waitPreviewStatus(t, e, issueKey, domain.PreviewEnvReady)
-	if ready.SHA != withSHA || ready.URL != cfg.URL(issueKey) || ready.AdminPassword != "kept-pw" || ready.IssueID != "" || ready.Branch != "with" {
-		t.Fatalf("pinned env = %+v", ready)
-	}
-	waitPreviewStatus(t, e, convKey, domain.PreviewEnvDestroyed)
-	if env, _ := st.PreviewEnvironment(sopKey); env.Status != domain.PreviewEnvReady {
-		t.Fatalf("SOP environment = %+v", env)
-	}
-	for _, task := range fake.dispatched() {
-		if task.Preview.EnvID == sopKey {
-			t.Fatalf("SOP environment touched: %+v", task)
-		}
+		t.Run(name, func(t *testing.T) {
+			e, st := cvEEngine(t)
+			cfg := previewTestConfig()
+			e.SetComposePreview(cfg)
+			if err := st.PutRunner(domain.Runner{ID: cfg.RunnerID, Status: domain.RunnerStatusOnline, RunnerVersion: domain.RunnerVersionComposePreview}); err != nil {
+				t.Fatal(err)
+			}
+			bare, withSHA, _ := previewTestRepo(t)
+			var failDeploy, takeover atomic.Bool
+			fake := startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
+				if task.Action == domain.RunnerTaskActionPreviewTeardown {
+					raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvDestroyed})
+					return domain.RunnerTaskSuccess, string(raw), ""
+				}
+				if failDeploy.Load() {
+					return domain.RunnerTaskFailed, "", "compose up: boom"
+				}
+				if takeover.Load() {
+					if err := st.DB.Table("preview_environments").Where("id = ?", tc.older).Update("last_run_id", "sop-pin").Error; err != nil {
+						t.Error(err)
+					}
+				}
+				raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
+				return domain.RunnerTaskSuccess, string(raw), ""
+			})
+			ws := domain.Run{ID: "ws-pin", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{},
+				ExecutionContext: domain.TelemetryContext{ProjectID: "proj", IssueID: "issue-pin", ResponsibleUserID: 1}}
+			sop := domain.Run{ID: "sop-pin", Status: "succeeded", Nodes: map[string]*domain.NodeRun{}, ExecutionContext: domain.TelemetryContext{ProjectID: "proj", IssueID: "issue-sop"}}
+			for _, run := range []domain.Run{ws, sop} {
+				if err := st.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := time.Now().UTC()
+			sopKey := domain.PreviewEnvID("issue-sop", "repo-b")
+			issueOf := map[string]string{convKey: "", issueKey: "issue-pin"}
+			for _, env := range []domain.PreviewEnvironment{
+				{ID: tc.older, RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-2 * time.Hour)},
+				{ID: tc.newer, RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-time.Hour), AdminPassword: "kept-pw"},
+				{ID: sopKey, IssueID: "issue-sop", RepositoryID: "repo-b", LastRunID: sop.ID, DeployedAt: now},
+			} {
+				if env.IssueID == "" {
+					env.IssueID = issueOf[env.ID]
+				}
+				env.ProjectID, env.ConversationID, env.RunnerID, env.Status, env.URL = "proj", "conv-pin", cfg.RunnerID, domain.PreviewEnvReady, cfg.URL(env.ID)
+				if err := repo.SeedPreviewEnvironment(st, env, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pins, superseded := e.conversationEnvPins("conv-pin")
+			if len(pins) != 1 || pins["repo-a"] != tc.newer || len(superseded["repo-a"]) != 1 || superseded["repo-a"][0] != tc.older {
+				t.Fatalf("pins = %v superseded = %v", pins, superseded)
+			}
+			root := cloneAt(t, bare, "with")
+			publish := func() {
+				t.Helper()
+				res, err := e.StartConversationPreview(context.Background(), ConversationPreviewRequest{ConversationID: "conv-pin", ProjectID: "proj", IssueID: "issue-pin", WorkspaceRunID: ws.ID, RequesterID: 1,
+					Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
+					Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) {
+						return gitwork.Checkouts(ctx, root), nil
+					}})
+				if err != nil || len(res.Items) != 1 || res.Items[0].ID != tc.newer {
+					t.Fatalf("start = %+v %v", res, err)
+				}
+			}
+
+			// A failed deploy keeps the leftover: it is the preview that works.
+			failDeploy.Store(true)
+			publish()
+			waitPreviewStatus(t, e, tc.newer, domain.PreviewEnvFailed)
+			noTeardownFor := func(id string, settle time.Duration) {
+				t.Helper()
+				for deadline := time.Now().Add(settle); ; time.Sleep(10 * time.Millisecond) {
+					for _, task := range fake.dispatched() {
+						if task.Action == domain.RunnerTaskActionPreviewTeardown && task.Preview.EnvID == id {
+							t.Fatalf("teardown dispatched for %s: %+v", id, task)
+						}
+					}
+					if time.Now().After(deadline) {
+						break
+					}
+				}
+				if env, _ := st.PreviewEnvironment(id); env.Status != domain.PreviewEnvReady {
+					t.Fatalf("%s = %+v", id, env)
+				}
+			}
+			noTeardownFor(tc.older, 300*time.Millisecond)
+
+			// A ready deploy keeps the pinned URL and password and removes the leftover.
+			failDeploy.Store(false)
+			takeover.Store(tc.takeover)
+			publish()
+			ready := waitPreviewStatus(t, e, tc.newer, domain.PreviewEnvReady)
+			if ready.SHA != withSHA || ready.URL != cfg.URL(tc.newer) || ready.AdminPassword != "kept-pw" || ready.IssueID != "" || ready.Branch != "with" {
+				t.Fatalf("pinned env = %+v", ready)
+			}
+			if tc.takeover {
+				noTeardownFor(tc.older, 300*time.Millisecond)
+			} else {
+				waitPreviewStatus(t, e, tc.older, domain.PreviewEnvDestroyed)
+			}
+			if env, _ := st.PreviewEnvironment(sopKey); env.Status != domain.PreviewEnvReady {
+				t.Fatalf("SOP environment = %+v", env)
+			}
+			for _, task := range fake.dispatched() {
+				if task.Preview.EnvID == sopKey {
+					t.Fatalf("SOP environment touched: %+v", task)
+				}
+			}
+		})
 	}
 }

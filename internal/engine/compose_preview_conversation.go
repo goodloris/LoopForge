@@ -195,16 +195,6 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 		}
 		return out, errors.New(msg)
 	}
-	// Other environments the conversation workspace deployed for a
-	// repository it just claimed are left over from an earlier key; they go
-	// so the conversation shows one environment per repository.
-	for _, claim := range claims {
-		for _, id := range superseded[claim.Env.RepositoryID] {
-			if _, _, err := e.StartPreviewTeardown(id); err != nil {
-				log.Printf("conversation %s superseded preview %s: %v", req.ConversationID, id, err)
-			}
-		}
-	}
 	// The HTTP request or tool call returns now; a deploy takes minutes.
 	// ponytail: repositories deploy in parallel on the one preview runner;
 	// queue them if a runner cannot take several deploys at once.
@@ -212,6 +202,27 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 		go func(claim composePreviewClaim) {
 			if _, err := e.completeComposePreview(context.Background(), owner, cfg, runner, claim); err != nil {
 				log.Printf("conversation %s preview %s: %v", req.ConversationID, claim.Env.ID, err)
+				return
+			}
+			// Other environments the conversation workspace deployed for
+			// this repository are left over from an earlier key. They go
+			// once the pinned one is ready, so a failed deploy still leaves
+			// the conversation a working preview. The deploy took minutes:
+			// only those still the conversation's leftovers go, never one an
+			// SOP run of the requirement redeployed meanwhile. A restart
+			// before this point leaves them for the next publish or the
+			// conversation's own retention rules.
+			pins, stillSuperseded := e.conversationEnvPins(req.ConversationID)
+			if pins[claim.Env.RepositoryID] != claim.Env.ID {
+				return
+			}
+			for _, id := range superseded[claim.Env.RepositoryID] {
+				if !slices.Contains(stillSuperseded[claim.Env.RepositoryID], id) {
+					continue
+				}
+				if _, _, err := e.StartPreviewTeardown(id); err != nil {
+					log.Printf("conversation %s superseded preview %s: %v", req.ConversationID, id, err)
+				}
 			}
 		}(claim)
 	}
