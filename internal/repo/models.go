@@ -489,7 +489,7 @@ type runPreviewRow struct {
 func (runPreviewRow) TableName() string { return "run_previews" }
 
 // previewEnvironmentRow is one compose preview environment (requirement ×
-// repository). ponytail: admin_password is plain text, sandbox previews only.
+// repository).
 type previewEnvironmentRow struct {
 	ID             string     `gorm:"column:id;primaryKey;size:64"`
 	ProjectID      string     `gorm:"column:project_id;size:64;not null;default:''"`
@@ -502,7 +502,6 @@ type previewEnvironmentRow struct {
 	SHA            string     `gorm:"column:sha;size:64;not null;default:''"`
 	Status         string     `gorm:"column:status;index:idx_preview_envs_status;size:32;not null;default:''"`
 	URL            string     `gorm:"column:url;size:1024;not null;default:''"`
-	AdminPassword  string     `gorm:"column:admin_password;size:128;not null;default:''"`
 	LastError      string     `gorm:"column:last_error;type:text"`
 	ClaimNonce     string     `gorm:"column:claim_nonce;size:32;not null;default:''"`   // attempt holding the deploying/destroying claim
 	CredentialID   string     `gorm:"column:credential_id;size:64;not null;default:''"` // project credential injected by the last deploy

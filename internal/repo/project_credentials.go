@@ -30,22 +30,34 @@ type ProjectCredentialsRepo struct {
 }
 
 type projectCredentialRow struct {
-	ID         string    `gorm:"column:id;primaryKey;size:64"`
-	ProjectID  string    `gorm:"column:project_id;size:64;not null;uniqueIndex:idx_project_credential_name,priority:1"`
-	Name       string    `gorm:"column:name;size:80;not null;uniqueIndex:idx_project_credential_name,priority:2"`
-	Kind       string    `gorm:"column:kind;size:32;not null"`
-	Variables  []byte    `gorm:"column:variables;type:json;not null"`
-	Ciphertext []byte    `gorm:"column:ciphertext;type:mediumblob;not null"`
-	Disabled   bool      `gorm:"column:disabled;not null;default:false"`
-	UpdatedAt  time.Time `gorm:"column:updated_at;not null"`
+	ID        string `gorm:"column:id;primaryKey;size:64"`
+	ProjectID string `gorm:"column:project_id;size:64;not null;uniqueIndex:idx_project_credential_name,priority:1"`
+	Name      string `gorm:"column:name;size:80;not null;uniqueIndex:idx_project_credential_name,priority:2"`
+	Kind      string `gorm:"column:kind;size:32;not null"`
+	Variables []byte `gorm:"column:variables;type:json;not null"`
+	// Visible holds the names of the variables project readers see on demo
+	// environment cards (JSON array; NULL or empty: none).
+	Visible     []byte    `gorm:"column:visible_variables;type:json"`
+	AccessNotes string    `gorm:"column:access_notes;type:text"`
+	Ciphertext  []byte    `gorm:"column:ciphertext;type:mediumblob;not null"`
+	Disabled    bool      `gorm:"column:disabled;not null;default:false"`
+	UpdatedAt   time.Time `gorm:"column:updated_at;not null"`
 }
 
 func (projectCredentialRow) TableName() string { return "project_credentials" }
 
 func (row projectCredentialRow) metadata() (domain.ProjectCredential, error) {
-	out := domain.ProjectCredential{ID: row.ID, ProjectID: row.ProjectID, Name: row.Name, Kind: row.Kind, Disabled: row.Disabled, UpdatedAt: row.UpdatedAt}
+	out := domain.ProjectCredential{ID: row.ID, ProjectID: row.ProjectID, Name: row.Name, Kind: row.Kind, AccessNotes: row.AccessNotes, Disabled: row.Disabled, UpdatedAt: row.UpdatedAt}
 	if err := json.Unmarshal(row.Variables, &out.Variables); err != nil {
 		return domain.ProjectCredential{}, fmt.Errorf("读取项目凭据字段失败")
+	}
+	if len(row.Visible) > 0 {
+		if err := json.Unmarshal(row.Visible, &out.VisibleVariables); err != nil {
+			return domain.ProjectCredential{}, fmt.Errorf("读取项目凭据字段失败")
+		}
+	}
+	if out.VisibleVariables == nil {
+		out.VisibleVariables = []string{}
 	}
 	return out, nil
 }
@@ -166,6 +178,13 @@ func (r *ProjectCredentialsRepo) SaveProjectCredential(ctx context.Context, proj
 		row.Name, row.Kind, row.Disabled = strings.TrimSpace(input.Name), input.Kind, input.Disabled
 		row.UpdatedAt = time.Now().UTC()
 		row.Variables = mustJSON(names)
+		visible := []string{}
+		for _, name := range names {
+			if slices.Contains(input.VisibleVariables, name) {
+				visible = append(visible, name)
+			}
+		}
+		row.Visible, row.AccessNotes = mustJSON(visible), strings.TrimSpace(input.AccessNotes)
 		plaintext := mustJSON(values)
 		row.Ciphertext = box.Seal(nil, nil, plaintext, row.associatedData())
 		clear(plaintext)
@@ -173,7 +192,7 @@ func (r *ProjectCredentialsRepo) SaveProjectCredential(ctx context.Context, proj
 			return tx.Create(&row).Error
 		}
 		return tx.Model(&row).Where("project_id = ? AND id = ?", projectID, id).
-			Select("name", "kind", "variables", "ciphertext", "disabled", "updated_at").Updates(&row).Error
+			Select("name", "kind", "variables", "visible_variables", "access_notes", "ciphertext", "disabled", "updated_at").Updates(&row).Error
 	})
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		err = ErrProjectCredentialName
@@ -358,6 +377,46 @@ func (r *ProjectCredentialsRepo) ProjectCredential(ctx context.Context, projectI
 	}
 	item, err := row.metadata()
 	return item, err == nil, err
+}
+
+// ProjectCredentialVisibleValues decrypts only the member-visible variables
+// of one credential, for the access block of demo environment cards. A
+// credential without visible variables is not decrypted.
+func (r *ProjectCredentialsRepo) ProjectCredentialVisibleValues(ctx context.Context, projectID, id string) (map[string]string, domain.ProjectCredential, bool, error) {
+	if projectID == "" || id == "" {
+		return nil, domain.ProjectCredential{}, false, nil
+	}
+	var row projectCredentialRow
+	err := r.DB.WithContext(ctx).Where("project_id = ? AND id = ?", projectID, id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (row.ProjectID != projectID || row.ID != id)) {
+		return nil, domain.ProjectCredential{}, false, nil
+	}
+	if err != nil {
+		return nil, domain.ProjectCredential{}, false, err
+	}
+	item, err := row.metadata()
+	if err != nil {
+		return nil, domain.ProjectCredential{}, false, err
+	}
+	out := map[string]string{}
+	if len(item.VisibleVariables) == 0 {
+		return out, item, true, nil
+	}
+	box, err := projectCredentialCipher()
+	if err != nil {
+		return nil, item, true, err
+	}
+	values, err := row.open(box)
+	if err != nil {
+		return nil, item, true, err
+	}
+	for _, name := range item.VisibleVariables {
+		if value, ok := values[name]; ok {
+			out[name] = value
+		}
+	}
+	clear(values)
+	return out, item, true, nil
 }
 
 // ResolvePreviewCredentialEnv decrypts the one credential selected for a

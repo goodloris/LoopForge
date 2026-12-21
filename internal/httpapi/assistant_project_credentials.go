@@ -213,11 +213,11 @@ func (h *assistantHandlers) sessionPreviewCredential(c *gin.Context) {
 		return
 	}
 	if body.CredentialID == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供 credentialId，空字符串表示不注入凭据"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供 credentialId：空字符串表示使用仓库默认凭据，none 表示不注入凭据"})
 		return
 	}
 	id := strings.TrimSpace(*body.CredentialID)
-	if id != "" {
+	if id != "" && id != domain.PreviewCredentialNone {
 		if !sessionSupportsProjectCredentials(session) || session.ProjectID == "" {
 			c.JSON(http.StatusForbidden, gin.H{"error": "只有项目里的普通会话可以选择演示环境凭据"})
 			return
@@ -251,8 +251,11 @@ const previewCredentialNoteVariables = 50
 // conversation's compose previews inject, so it writes the right ${VAR} in
 // the compose file. Names only; empty without a usable choice.
 func (h *assistantHandlers) sessionPreviewCredentialNote(c *gin.Context, session domain.AssistantSession, language locale.Language) string {
-	if session.PreviewCredentialID == "" || session.ProjectID == "" || !sessionSupportsProjectCredentials(session) {
+	if session.PreviewCredentialID == domain.PreviewCredentialNone || session.ProjectID == "" || !sessionSupportsProjectCredentials(session) {
 		return ""
+	}
+	if session.PreviewCredentialID == "" {
+		return h.repositoryPreviewCredentialNote(c, session.ProjectID, language)
 	}
 	meta, found, err := h.repo.ProjectCredential(c.Request.Context(), session.ProjectID, session.PreviewCredentialID)
 	if err != nil {
@@ -271,5 +274,40 @@ func (h *assistantHandlers) sessionPreviewCredentialNote(c *gin.Context, session
 	return language.Text(
 		fmt.Sprintf("\n演示环境凭据：部署演示环境时注入项目凭据「%s」，变量 %s%s。它们只进入演示环境的容器的环境并可在 compose 中用 ${VAR} 插值，不在工作区进程环境里；不要把值写进仓库、日志或页面。\n", meta.Name, strings.Join(names, "、"), more),
 		fmt.Sprintf("\nDemo environment credential: deploying a demo environment injects the project credential %q with variables %s%s. They reach only the demo environment containers' environment and ${VAR} interpolation in the compose file, not the workspace processes; never write the values into the repository, logs or pages.\n", meta.Name, strings.Join(names, ", "), more),
+	)
+}
+
+// repositoryPreviewCredentialNote tells Main Bot which default credential
+// each project repository's demo environment injects, for a conversation
+// left on the repository defaults. Names only; empty when no repository has
+// a usable default.
+func (h *assistantHandlers) repositoryPreviewCredentialNote(c *gin.Context, projectID string, language locale.Language) string {
+	var lines []string
+	for _, r := range projectRepositories(h.repo.Repositories(), projectID) {
+		id := strings.TrimSpace(r.PreviewCredentialID)
+		if id == "" {
+			continue
+		}
+		meta, found, err := h.repo.ProjectCredential(c.Request.Context(), projectID, id)
+		if err != nil || !found || meta.Disabled {
+			continue
+		}
+		names := meta.Variables
+		more := ""
+		if len(names) > previewCredentialNoteVariables {
+			more = language.Text(fmt.Sprintf(" 等（共 %d 个）", len(names)), fmt.Sprintf(" and more (%d in total)", len(names)))
+			names = names[:previewCredentialNoteVariables]
+		}
+		lines = append(lines, language.Text(
+			fmt.Sprintf("- %s：凭据「%s」，变量 %s%s", r.Name, meta.Name, strings.Join(names, "、"), more),
+			fmt.Sprintf("- %s: credential %q, variables %s%s", r.Name, meta.Name, strings.Join(names, ", "), more),
+		))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return language.Text(
+		"\n演示环境凭据：部署演示环境时按仓库注入项目凭据：\n"+strings.Join(lines, "\n")+"\n它们只进入演示环境的容器的环境并可在 compose 中用 ${VAR} 插值，不在工作区进程环境里；不要把值写进仓库、日志或页面。\n",
+		"\nDemo environment credentials: deploying a demo environment injects a project credential per repository:\n"+strings.Join(lines, "\n")+"\nThey reach only the demo environment containers' environment and ${VAR} interpolation in the compose file, not the workspace processes; never write the values into the repository, logs or pages.\n",
 	)
 }

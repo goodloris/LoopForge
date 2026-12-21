@@ -20,7 +20,7 @@ after(cleanup);
 const emptyEnvList = data => {
   assert.ok(Array.isArray(data.items), `items missing: ${JSON.stringify(data).slice(0, 200)}`);
   assert.equal(typeof data.enabled, 'boolean');
-  assert.ok(data.adminUser);
+  assert.ok(!('adminUser' in data), 'the platform no longer names an application account');
   return data.items;
 };
 
@@ -49,7 +49,8 @@ test('run, requirement and conversation preview environment lists', async () => 
   track(`assistant session ${sessionId}`, () => api('DELETE', `/api/assistant/sessions/${sessionId}`, undefined, { expect: [200, 204, 404] }));
   const envs = await get(`/api/assistant/sessions/${sessionId}/preview-envs`);
   assert.deepEqual(emptyEnvList(envs), []);
-  assert.doesNotMatch(JSON.stringify(envs), /adminPassword":"[^"]/);
+  assert.equal(envs.previewCredentialMode, 'default', 'a new conversation uses the repository defaults');
+  assert.doesNotMatch(JSON.stringify(envs), /adminPassword/);
 });
 
 test('runner preview config, and the admin preview host lifecycle on a throwaway runner', async () => {

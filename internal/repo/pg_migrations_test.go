@@ -576,7 +576,7 @@ INSERT INTO notification_bots (id, project_id, payload) VALUES ('v043-bot', 'p',
 }
 
 // The PostgreSQL DDL counterparts of upstream main's 047–050 (fork 061–064),
-// v0.4.5's 051–053 (065–067), v0.4.6's 054–056 (072–075) and fork 069–071
+// v0.4.5's 051–053 (065–067), v0.4.6's 054–056 (072–075) and fork 069–071 and 076
 // run twice on the AutoMigrate schema: every statement is a no-op there, so
 // the scripts and the gorm models describe the same tables.
 func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
@@ -595,7 +595,8 @@ func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
 	for _, name := range []string{"061_knowledge_connectors.sql", "062_knowledge_usage_counts.sql", "063_knowledge_usage_events.sql", "064_user_disabled.sql",
 		"065_api_tokens_sealed_token.sql", "066_preview_site_backends.sql", "067_runner_display_name.sql",
 		"069_compose_preview_public_access.sql", "070_compose_preview_egress.sql", "071_preview_credentials.sql",
-		"072_assistant_activity_chunks.sql", "073_assistant_skills_memory.sql", "074_issue_attachments.sql", "075_notification_delivery_mentions.sql"} {
+		"072_assistant_activity_chunks.sql", "073_assistant_skills_memory.sql", "074_issue_attachments.sql", "075_notification_delivery_mentions.sql",
+		"076_preview_access.sql"} {
 		raw, err := os.ReadFile(pgMigrations + name)
 		if err != nil {
 			t.Fatal(err)
@@ -607,7 +608,10 @@ func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
 		}
 	}
 	var n int
-	if err := s.DB.Raw(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'users' AND column_name IN ('disabled_at', 'disabled_by')) OR (table_name = 'knowledge_document_usage_counts' AND column_name = 'cited_count') OR (table_name = 'knowledge_connectors' AND column_name = 'config_json' AND data_type = 'jsonb') OR (table_name = 'api_tokens' AND column_name = 'sealed_token') OR (table_name = 'run_previews' AND column_name = 'site_backends') OR (table_name = 'runners' AND column_name = 'display_name') OR (table_name = 'preview_environments' AND column_name IN ('credential_id', 'deployed_by')) OR (table_name = 'assistant_activity_chunks' AND column_name = 'dispatch_ids' AND data_type = 'jsonb') OR (table_name = 'assistant_preferences' AND column_name IN ('skills_json', 'memory_enabled', 'memory')) OR (table_name IN ('issue_attachments', 'run_issue_assets') AND column_name = 'data' AND data_type = 'bytea') OR (table_name = 'notification_deliveries' AND column_name = 'mentions'))`).Row().Scan(&n); err != nil || n != 16 {
-		t.Fatalf("columns = %d, %v; want 16", n, err)
+	if err := s.DB.Raw(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'users' AND column_name IN ('disabled_at', 'disabled_by')) OR (table_name = 'knowledge_document_usage_counts' AND column_name = 'cited_count') OR (table_name = 'knowledge_connectors' AND column_name = 'config_json' AND data_type = 'jsonb') OR (table_name = 'api_tokens' AND column_name = 'sealed_token') OR (table_name = 'run_previews' AND column_name = 'site_backends') OR (table_name = 'runners' AND column_name = 'display_name') OR (table_name = 'preview_environments' AND column_name IN ('credential_id', 'deployed_by')) OR (table_name = 'assistant_activity_chunks' AND column_name = 'dispatch_ids' AND data_type = 'jsonb') OR (table_name = 'assistant_preferences' AND column_name IN ('skills_json', 'memory_enabled', 'memory')) OR (table_name IN ('issue_attachments', 'run_issue_assets') AND column_name = 'data' AND data_type = 'bytea') OR (table_name = 'notification_deliveries' AND column_name = 'mentions') OR (table_name = 'project_credentials' AND column_name IN ('visible_variables', 'access_notes')))`).Row().Scan(&n); err != nil || n != 18 {
+		t.Fatalf("columns = %d, %v; want 18", n, err)
+	}
+	if err := s.DB.Raw(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'preview_environments' AND column_name = 'admin_password'`).Row().Scan(&n); err != nil || n != 0 {
+		t.Fatalf("admin_password columns = %d, %v; want 0", n, err)
 	}
 }

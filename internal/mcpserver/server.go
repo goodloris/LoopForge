@@ -387,14 +387,31 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (map[string]
 	return resultAsTool(result), nil
 }
 
+// previewAccessValues collects the credential values in a demo
+// environment's access block (variables and note references).
+func previewAccessValues(access any) []string {
+	block, _ := access.(map[string]any)
+	var out []string
+	for _, key := range []string{"variables", "notes"} {
+		items, _ := block[key].([]any)
+		for _, item := range items {
+			entry, _ := item.(map[string]any)
+			if value, _ := entry["value"].(string); value != "" {
+				out = append(out, value)
+			}
+		}
+	}
+	return out
+}
+
 // toolLastErrorRunes caps a preview environment's lastError (compose output
 // and container logs) in tool results.
 const toolLastErrorRunes = 800
 
 // ToolResultBody strips what a tool result must never carry into an agent
-// transcript: the preview account password of compose preview environments,
-// which project readers see only on the Studio preview card, also where it
-// appears inside lastError, which is truncated as well.
+// transcript: the access block of demo environments (member-visible
+// credential values, which project readers see only on the card), also
+// where a value appears inside lastError, which is truncated as well.
 func ToolResultBody(op application.Operation, body []byte) []byte {
 	if !strings.Contains(op.Path, "preview-envs") {
 		return body
@@ -409,11 +426,11 @@ func ToolResultBody(op application.Operation, body []byte) []byte {
 	strip = func(v any) {
 		switch t := v.(type) {
 		case map[string]any:
-			password, _ := t["adminPassword"].(string)
-			delete(t, "adminPassword")
+			values := previewAccessValues(t["access"])
+			delete(t, "access")
 			if lastError, ok := t["lastError"].(string); ok {
-				if password != "" {
-					lastError = strings.ReplaceAll(lastError, password, "***")
+				for _, value := range values {
+					lastError = strings.ReplaceAll(lastError, value, "***")
 				}
 				if runes := []rune(lastError); len(runes) > toolLastErrorRunes {
 					lastError = string(runes[:toolLastErrorRunes]) + "…（完整错误见预览环境卡片）"

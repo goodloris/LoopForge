@@ -209,7 +209,8 @@ async function loadProjectCredentialsPage() {
   }
 }
 
-function credentialVariableInput(label, placeholderName, valuePlaceholder, savedName, editingSaved, removable) {
+// visible: the variable is shown to project members on demo environment cards.
+function credentialVariableInput(label, placeholderName, valuePlaceholder, savedName, editingSaved, removable, visible = false) {
   const uid = ++projectCredentialFieldUid;
   const envId = `pc-env-${uid}`;
   const valId = `pc-val-${uid}`;
@@ -219,6 +220,7 @@ function credentialVariableInput(label, placeholderName, valuePlaceholder, saved
   const secretPlaceholder = editingSaved ? '已设置，留空保持不变' : (valuePlaceholder || '输入变量值');
   const envLabel = label === '变量' ? '环境变量名' : lfT(`${/[A-Za-z0-9)]$/.test(label) ? `${label} ` : label}环境变量名`, `${typeof lfTranslateExact === 'function' ? lfTranslateExact(label) : label} env var`);
   const valLabel = lfT(`${/[A-Za-z0-9)]$/.test(label) ? `${label} ` : label}值`, `${typeof lfTranslateExact === 'function' ? lfTranslateExact(label) : label} value`);
+  const visibleId = `pc-visible-${uid}`;
   return `<div class="project-credential-field" data-credential-field data-hint="${escapeHTML(hintName)}" data-original="${escapeHTML(editingSaved ? (savedName || '') : '')}">
     ${removable ? `<div class="project-credential-field-head"><span>${escapeHTML(label)}</span><button type="button" class="button ghost small project-credential-remove" data-remove-variable>${pcIcon('trash', 13)}移除</button></div>` : ''}
     <div class="project-credential-field-grid">
@@ -234,7 +236,19 @@ function credentialVariableInput(label, placeholderName, valuePlaceholder, saved
         </div>
       </div>
     </div>
+    <label class="project-credential-visible" for="${visibleId}">
+      <input id="${visibleId}" type="checkbox" name="visible" ${visible ? 'checked' : ''}>
+      <span>${escapeHTML(lfT('成员可见：在演示环境卡片上显示给项目成员（只放测试账号）', 'Visible to members: shown on demo environment cards to project members (test accounts only)'))}</span>
+    </label>
   </div>`;
+}
+
+// The variable names of pasted dotenv text (a preview; the server parses it).
+function pcDotenvNames(text) {
+  return (text || '').split(/\r?\n/)
+    .map(line => line.trim().replace(/^export\s+/, ''))
+    .filter(line => line && !line.startsWith('#') && line.includes('='))
+    .map(line => line.slice(0, line.indexOf('=')).trim());
 }
 
 function pcSyncFieldValidity(el) {
@@ -292,6 +306,13 @@ function editProjectCredential(host, projectID, item, onClose) {
             <div class="project-credential-fields" data-credential-fields></div>
             <button type="button" class="button ghost small project-credential-add-var" data-add-variable hidden></button>
           </section>
+          <section class="project-credential-section" aria-label="演示环境访问说明">
+            <div class="project-credential-section-head">
+              <h3>${escapeHTML(lfT('演示环境访问说明', 'Demo environment access notes'))}</h3>
+              <p>${escapeHTML(lfT('注入这份凭据的演示环境会在卡片上向项目成员显示这段说明，例如登录方式。用 {{变量名}} 引用成员可见的变量，值以掩码显示并可复制。', 'Demo environments that inject this credential show these notes to project members on their card, for example how to sign in. Reference member-visible variables as {{NAME}}; their values are masked and can be copied.'))}</p>
+            </div>
+            <textarea id="pc-notes-${uid}" class="input" name="accessNotes" rows="3" maxlength="2000" placeholder="${escapeHTML(lfT('后台：{{DEMO_ADMIN_USER}} / {{DEMO_ADMIN_PASSWORD}}', 'Admin: {{DEMO_ADMIN_USER}} / {{DEMO_ADMIN_PASSWORD}}'))}">${escapeHTML(item?.accessNotes || '')}</textarea>
+          </section>
           <label class="project-credential-disabled" for="${disabledId}">
             <span class="project-credential-disabled-copy">
               <b>停用凭据</b>
@@ -325,7 +346,7 @@ function editProjectCredential(host, projectID, item, onClose) {
           </li>
           <li>
             <b>注入演示环境</b>
-            <span>在对话「演示」面板选中后，变量会写成 env 文件注入演示环境的容器，并可在 compose 中用 <code>\${VAR}</code> 插值。「环境变量文件」类型不限变量个数，也可使用沙箱保留名；含保留名时不能再绑定到沙箱。<code>PATH</code>、<code>HOME</code> 可以保存，但不会注入演示环境的容器。</span>
+            <span>在仓库设置、LOOP「部署演示环境」步骤或对话「演示」面板选中后，变量会写成 env 文件注入演示环境的容器，并可在 compose 中用 <code>\${VAR}</code> 插值。平台只注入 <code>LF_PREVIEW_ID</code>，应用的登录账号请放在凭据里，并把需要告诉验收人的变量设为成员可见。「环境变量文件」类型不限变量个数，也可使用沙箱保留名；含保留名时不能再绑定到沙箱。<code>PATH</code>、<code>HOME</code> 可以保存，但不会注入演示环境的容器。</span>
           </li>
           <li>
             <b>变量名规范</b>
@@ -366,10 +387,7 @@ function editProjectCredential(host, projectID, item, onClose) {
     if (previewDisabledNote) previewDisabledNote.hidden = !isDisabled;
     if (kind() === 'env-file') {
       const names = rows().map(row => row.querySelector('[name=env]')?.value.trim()).filter(Boolean);
-      const pasted = (dotenvInput.value || '').split(/\r?\n/)
-        .map(line => line.trim().replace(/^export\s+/, ''))
-        .filter(line => line && !line.startsWith('#') && line.includes('='))
-        .map(line => line.slice(0, line.indexOf('=')).trim());
+      const pasted = pcDotenvNames(dotenvInput.value);
       const shown = pasted.length ? pasted : names;
       previewBox.innerHTML = `<div class="project-credential-preview-row"><span>${escapeHTML(lfT(`共 ${shown.length} 个变量`, `${shown.length} variables`))}${pasted.length ? escapeHTML(lfT('（保存后覆盖全部）', ' (replaces all on save)')) : ''}</span></div>`
         + shown.slice(0, 20).map(name => `<div class="project-credential-preview-row"><code data-i18n-skip>${escapeHTML(name)}</code><span class="project-credential-preview-eq">=</span><span class="project-credential-preview-val">••••••••</span></div>`).join('')
@@ -407,9 +425,10 @@ function editProjectCredential(host, projectID, item, onClose) {
     form.querySelector('[data-dotenv-label]').textContent = item ? lfT('整份重新粘贴（可选）', 'Paste the whole file again (optional)') : lfT('粘贴 dotenv 内容', 'Paste dotenv content');
     form.querySelector('[data-dotenv-hint]').textContent = item
       ? lfT('留空则逐个编辑下方变量；粘贴后保存会替换全部变量与值。', 'Leave empty to edit the variables below; pasting replaces every variable and value on save.')
-      : lfT('每行 KEY=VALUE，支持 export 前缀、# 注释与引号，$ 按字面保存；值不能换行（多行内容请先 base64），合计不超过 64 KiB。短于 6 个字符的值不会在日志中脱敏。', 'One KEY=VALUE per line; export prefixes, # comments and quotes are accepted, $ is literal; values are single line (base64 multi-line content), 64 KiB in total. Values shorter than 6 characters are not redacted in logs.');
+      : lfT('每行 KEY=VALUE，支持 export 前缀、# 注释与引号，$ 按字面保存；值不能换行（多行内容请先 base64），合计不超过 64 KiB。短于 6 个字符的值不会在日志中脱敏。保存后可逐个设置成员可见。', 'One KEY=VALUE per line; export prefixes, # comments and quotes are accepted, $ is literal; values are single line (base64 multi-line content), 64 KiB in total. Values shorter than 6 characters are not redacted in logs. Mark variables visible to members after saving.');
     const initialCount = saved ? saved.length : (envFile ? 0 : type === 'aksk' ? 2 : definition.length);
     const items = saved || Array.from({ length: initialCount }, (_, i) => '');
+    const visibleSaved = new Set(item?.visibleVariables || []);
     fields.innerHTML = items.map((savedName, i) => {
       const spec = definition[i] || definition[0] || ['变量', 'API_KEY', '输入变量值'];
       return credentialVariableInput(
@@ -419,6 +438,7 @@ function editProjectCredential(host, projectID, item, onClose) {
         savedName,
         !!saved,
         type === 'custom' || envFile || i === 2 && type === 'aksk',
+        !!saved && visibleSaved.has(savedName),
       );
     }).join('');
     pcHydrate(fields);
@@ -525,10 +545,15 @@ function editProjectCredential(host, projectID, item, onClose) {
       submit.disabled = false;
       return;
     }
+    // Visibility follows the row; a pasted file keeps it for names it still has.
+    const visibleNames = rows().filter(row => row.querySelector('[name=visible]')?.checked)
+      .map(row => row.querySelector('[name=env]').value.trim()).filter(Boolean);
     const input = {
       name: form.elements.name.value.trim(),
       kind: kind(),
       disabled: form.elements.disabled.checked,
+      visibleVariables: dotenv.trim() ? visibleNames.filter(name => pcDotenvNames(dotenv).includes(name)) : visibleNames,
+      accessNotes: form.elements.accessNotes.value.trim(),
       ...(dotenv.trim() ? { dotenv, fields: [] } : {}),
     };
     if (!dotenv.trim()) input.fields = rows().map(row => {

@@ -1,9 +1,10 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import PreviewEnvsPanel, { previewDeployBody, previewEnvDestroyLabel, previewEnvDirectURL, previewEnvsBusy } from "../src/PreviewEnvsPanel.jsx";
+import PreviewEnvsPanel, { previewDeployBody, previewEnvDestroyLabel, previewEnvDirectURL, previewEnvsBusy, previewModeLabel } from "../src/PreviewEnvsPanel.jsx";
 
-const ready = { id: "pe-1", repositoryId: "app", status: "ready", sha: "0123456789abcdef", branch: "feature", url: "http://pe-1.example:8088", adminPassword: "pw-1" };
+const access = { notes: [{ text: "后台 admin / " }, { variable: "DEMO_PASSWORD", value: "pw-1" }], variables: [{ name: "DEMO_PASSWORD", value: "pw-1" }] };
+const ready = { id: "pe-1", repositoryId: "app", status: "ready", sha: "0123456789abcdef", branch: "feature", url: "http://pe-1.example:8088", canOpen: true, access };
 
 function mockFetch(routes) {
   const calls = [];
@@ -22,17 +23,24 @@ function mockFetch(routes) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-test("lists environments with the preview account and publishes a preview", async () => {
+test("lists environments with their access notes and deploys", async () => {
   let items = [ready];
   const calls = mockFetch({
-    "GET /api/assistant/sessions/conv-1/preview-envs": () => [200, { enabled: true, adminUser: "preview", items }],
+    "GET /api/assistant/sessions/conv-1/preview-envs": () => [200, { enabled: true, items }],
     "POST /api/assistant/sessions/conv-1/preview-envs": () => {
       items = [{ ...ready, status: "deploying" }];
       return [202, { items, skipped: ["- lib：已跳过，提交 abc 中没有 .loopool/preview/compose.yaml"] }];
     },
   });
   render(<PreviewEnvsPanel sessionId="conv-1" workspaceRunId="ws-1" />);
-  expect(await screen.findByText("pw-1")).toBeInTheDocument();
+  // The note's text is shown; the value is masked and copied by its button.
+  expect(await screen.findByText("后台 admin /")).toBeInTheDocument();
+  expect(screen.queryByText("pw-1")).toBeNull();
+  const writeText = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  fireEvent.click(screen.getByRole("button", { name: "复制 DEMO_PASSWORD" }));
+  expect(writeText).toHaveBeenCalledWith("pw-1");
+  expect(screen.queryByText(/管理员账号/)).toBeNull();
   expect(screen.getByText("01234567")).toBeInTheDocument();
   expect(screen.getByText("可访问")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "打开" })).toBeInTheDocument();
@@ -49,9 +57,11 @@ test("shows why publishing is unavailable and hides writes when read-only", asyn
   expect(await screen.findByText("Compose 预览环境未启用：缺少 X")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "部署" })).toBeDisabled();
   unmount();
-  mockFetch({ "GET /api/assistant/sessions/conv-3/preview-envs": [200, { enabled: true, items: [{ ...ready, adminPassword: "" }] }] });
+  mockFetch({ "GET /api/assistant/sessions/conv-3/preview-envs": [200, { enabled: true, items: [{ ...ready, canOpen: false, access: undefined }] }] });
   render(<PreviewEnvsPanel sessionId="conv-3" workspaceRunId="ws" readOnly />);
-  expect(await screen.findByText("仅项目成员可见")).toBeInTheDocument();
+  expect(await screen.findByText("可访问")).toBeInTheDocument();
+  expect(screen.queryByText("访问说明")).toBeNull();
+  expect(screen.queryByRole("button", { name: "打开" })).toBeNull();
   expect(screen.queryByRole("button", { name: "部署" })).toBeNull();
   expect(screen.queryByRole("button", { name: "销毁" })).toBeNull();
 });
@@ -63,7 +73,7 @@ test("reports a refused publish and destroys after confirmation", async () => {
     "DELETE /api/preview-envs/pe-1": [202, { ...ready, status: "destroying" }],
   });
   render(<PreviewEnvsPanel sessionId="conv-4" workspaceRunId="ws" />);
-  await screen.findByText("pw-1");
+  await screen.findByText("可访问");
   fireEvent.click(screen.getByRole("button", { name: "部署" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("正在部署");
   fireEvent.click(screen.getByRole("button", { name: "销毁" }));
@@ -96,7 +106,7 @@ test("the side panel offers a 演示 tab that opens the conversation's environme
   fireEvent.click(screen.getByRole("tab", { name: /演示/ }));
   expect(onViewChange).toHaveBeenCalledWith("preview");
   rerender(panel("preview"));
-  expect(await screen.findByText("pw-1")).toBeInTheDocument();
+  expect(await screen.findByText("后台 admin /")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "部署" })).toBeEnabled();
 });
 
@@ -163,13 +173,20 @@ test("groups branch candidates by repository and sends one branch per repository
   expect(JSON.parse(bodies[1])).toEqual({ branches: { web: "feat-b", api: "feat-a" } });
 });
 
+test("previewModeLabel names the conversation's credential choice", () => {
+  expect(previewModeLabel("none")).toBe("不注入凭据");
+  expect(previewModeLabel("default", null, [])).toBe("仓库默认（未设置）");
+  expect(previewModeLabel("default", null, [{ repositoryName: "web", credential: { name: "demo" } }])).toBe("仓库默认（web：demo）");
+  expect(previewModeLabel("credential", { name: "北包包", disabled: true })).toBe("北包包（已停用）");
+});
+
 test("previewDeployBody keeps only chosen branches", () => {
   expect(previewDeployBody(null)).toEqual({});
   expect(previewDeployBody({ web: "feat", api: "" })).toEqual({ branches: { web: "feat" } });
 });
 
 test("links the URL directly while public access is on", async () => {
-  mockFetch({ "GET /api/assistant/sessions/conv-pub/preview-envs": [200, { enabled: true, public: true, adminUser: "preview", items: [ready] }] });
+  mockFetch({ "GET /api/assistant/sessions/conv-pub/preview-envs": [200, { enabled: true, public: true, items: [ready] }] });
   render(<PreviewEnvsPanel sessionId="conv-pub" workspaceRunId="ws" />);
   const link = await screen.findByRole("link", { name: "http://pe-1.example:8088" });
   expect(link).toHaveAttribute("href", "http://pe-1.example:8088/");
@@ -184,7 +201,8 @@ test("the conversation creator chooses the preview credential and the card shows
   let choice = null;
   const calls = mockFetch({
     "GET /api/assistant/sessions/conv-c/preview-envs": () => [200, {
-      enabled: true, adminUser: "preview", canSelectCredential: true, egress: false, previewCredential: choice,
+      enabled: true, canSelectCredential: true, egress: false, previewCredential: choice, previewCredentialMode: choice ? "credential" : "default",
+      repositoryCredentials: [{ repositoryId: "app", repositoryName: "app", credential: { id: "cred-old", name: "旧凭据" } }],
       items: [{ ...ready, credential: { id: "cred-old", name: "旧凭据", variables: ["A"] }, deployedByName: "张三", credentialStale: !!choice }],
     }],
     "GET /api/projects/proj-1/credentials": [200, { credentials: [
@@ -201,6 +219,10 @@ test("the conversation creator chooses the preview credential and the card shows
   expect(screen.getByText(/由 张三 部署/)).toBeInTheDocument();
   const select = await screen.findByRole("combobox", { name: "演示环境凭据" });
   await waitFor(() => expect(select).toBeEnabled());
+  // New conversations use each repository's default.
+  expect(select).toHaveValue("");
+  expect(screen.getByRole("option", { name: "仓库默认（app：旧凭据）" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "不注入凭据" })).toHaveValue("none");
   expect(screen.getByRole("option", { name: /停用的/ })).toBeDisabled();
   fireEvent.change(select, { target: { value: "cred-1" } });
   await waitFor(() => expect(calls).toContain("PUT /api/assistant/sessions/conv-c/preview-credential"));
@@ -210,7 +232,7 @@ test("the conversation creator chooses the preview credential and the card shows
 
 test("others see the preview credential read-only", async () => {
   mockFetch({
-    "GET /api/assistant/sessions/conv-o/preview-envs": [200, { enabled: true, items: [], previewCredential: { id: "c", name: "北包包" }, canSelectCredential: false }],
+    "GET /api/assistant/sessions/conv-o/preview-envs": [200, { enabled: true, items: [], previewCredentialMode: "credential", previewCredential: { id: "c", name: "北包包" }, canSelectCredential: false }],
   });
   render(<PreviewEnvsPanel sessionId="conv-o" projectId="proj-1" workspaceRunId="ws" />);
   expect(await screen.findByText("凭据：北包包")).toBeInTheDocument();
@@ -223,14 +245,15 @@ test("cards say how long a demo environment stays", async () => {
       200,
       {
         enabled: true,
-        adminUser: "preview",
-        items: [ready, { ...ready, id: "pe-gone", repositoryId: "old", status: "destroyed", adminPassword: "" }],
+        items: [ready, { ...ready, id: "pe-gone", repositoryId: "old", status: "destroyed", canOpen: false }],
         retention: { "pe-1": { rule: "conversation" }, "pe-gone": { rule: "conversation" } },
       },
     ],
   });
   render(<PreviewEnvsPanel sessionId="conv-keep" workspaceRunId="ws-1" />);
-  const card = (await screen.findByText("pw-1")).closest("article");
+  const card = (await screen.findByText("后台 admin /")).closest("article");
+  // A destroyed environment shows no access notes.
+  expect(screen.getAllByText("后台 admin /")).toHaveLength(1);
   expect(within(card).getByText("对话归档或删除前一直保留")).toBeInTheDocument();
   // A destroyed environment has nothing left to keep.
   expect(screen.getAllByText("对话归档或删除前一直保留")).toHaveLength(1);

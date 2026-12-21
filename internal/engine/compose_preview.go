@@ -38,8 +38,6 @@ const (
 	// crash) and may be claimed again by a deploy, the sweep or DELETE.
 	composePreviewDeployStale   = composePreviewDeployTimeout + 10*time.Minute
 	composePreviewSweepInterval = time.Minute
-	// PreviewAdminUser is the application account the injected password belongs to.
-	PreviewAdminUser = "preview"
 )
 
 // ComposePreviewConfig is the effective compose preview configuration:
@@ -319,9 +317,12 @@ type composePreviewOwner struct {
 	RunID          string // last_run_id and the run telemetry goes to
 	NodeID         string // telemetry node; empty for conversations
 	UserID         int64
-	// CredentialID is the project credential this deploy injects (stored on
-	// the environment with the claim); empty injects none.
-	CredentialID string
+	// CredentialID is the project credential this deploy injects into every
+	// repository (stored on the environment with the claim). Without one,
+	// RepositoryDefaults injects each repository's PreviewCredentialID;
+	// otherwise nothing is injected.
+	CredentialID       string
+	RepositoryDefaults bool
 	// EnvIDs pins the environment per repository id: the one a conversation
 	// workspace already deploys to, so its URL survives the conversation
 	// being linked to a requirement later (conversationEnvPins).
@@ -378,7 +379,7 @@ func (e *Engine) deployComposePreviews(ctx context.Context, run domain.Run, node
 	if err != nil {
 		return "", err
 	}
-	owner := composePreviewOwner{ProjectID: run.ExecutionContext.ProjectID, IssueID: strings.TrimSpace(run.ExecutionContext.IssueID), RunID: run.ID, NodeID: nodeID, UserID: run.ExecutionContext.ResponsibleUserID, CredentialID: credentialID}
+	owner := composePreviewOwner{ProjectID: run.ExecutionContext.ProjectID, IssueID: strings.TrimSpace(run.ExecutionContext.IssueID), RunID: run.ID, NodeID: nodeID, UserID: run.ExecutionContext.ResponsibleUserID, CredentialID: credentialID, RepositoryDefaults: credentialID == ""}
 	headByRepo := map[string]domain.RunnerWorkBranchHead{}
 	for _, head := range heads {
 		headByRepo[head.RepositoryID] = head
@@ -434,11 +435,15 @@ func (e *Engine) deployComposePreviewTargets(ctx context.Context, owner composeP
 	return lines, failures
 }
 
-// composePreviewLine describes a deployed environment. The admin password
-// stays out of it: lines reach node output, events, upstream handoff and
-// conversation tool results; project readers get it from the card.
+// composePreviewLine describes a deployed environment. Credential values
+// stay out of it: lines reach node output, events, upstream handoff and
+// conversation tool results; project readers see the access notes and
+// member-visible values on the card.
 func composePreviewLine(name string, env domain.PreviewEnvironment) string {
-	return fmt.Sprintf("- %s：%s（%s，管理员账号 %s，密码见演示环境卡片）", name, env.URL, shortSHA(env.SHA), PreviewAdminUser)
+	if env.CredentialID != "" {
+		return fmt.Sprintf("- %s：%s（%s，访问方式见演示环境卡片）", name, env.URL, shortSHA(env.SHA))
+	}
+	return fmt.Sprintf("- %s：%s（%s）", name, env.URL, shortSHA(env.SHA))
 }
 
 // claimComposePreview checks that the pushed branch carries composeFile and
@@ -455,7 +460,7 @@ func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOw
 		return composePreviewClaim{}, "提交 " + shortSHA(t.SHA) + " 中没有 " + strings.Join(candidates, " 或 "), nil
 	}
 	envID := owner.envID(t.Repo.RepositoryID)
-	password, err := randomHex(12)
+	credentialID, err := e.composePreviewCredential(ctx, owner, runner, t.Repo)
 	if err != nil {
 		return composePreviewClaim{}, "", err
 	}
@@ -468,8 +473,7 @@ func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOw
 	want := domain.PreviewEnvironment{
 		ID: envID, ProjectID: owner.ProjectID, IssueID: strings.TrimSpace(owner.IssueID), ConversationID: owner.ConversationID,
 		RepositoryID: t.Repo.RepositoryID, RunnerID: runner.ID, LastRunID: owner.RunID, Branch: t.Branch,
-		URL: cfg.URL(envID), AdminPassword: password,
-		CredentialID: owner.CredentialID, DeployedBy: owner.UserID,
+		URL: cfg.URL(envID), CredentialID: credentialID, DeployedBy: owner.UserID,
 	}
 	var env domain.PreviewEnvironment
 	var claimed bool
@@ -479,7 +483,6 @@ func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOw
 			// Answer deploying now; the old host is cleaned in the background.
 			shown := want
 			shown.Status, shown.CreatedAt, shown.UpdatedAt = domain.PreviewEnvDeploying, env.CreatedAt, time.Now()
-			shown.AdminPassword = env.AdminPassword
 			return composePreviewClaim{Env: shown, Nonce: nonce, Target: t, ComposeFile: found, Move: &want}, "", nil
 		}
 	} else {
@@ -537,7 +540,7 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 			EnvID:       envID,
 			ComposeFile: claim.ComposeFile,
 			Host:        cfg.Host(envID),
-			Env:         map[string]string{"LF_PREVIEW_ID": envID, "PREVIEW_ADMIN_PASSWORD": env.AdminPassword},
+			Env:         map[string]string{"LF_PREVIEW_ID": envID},
 			Ref:         env.Branch,
 			SHA:         sha,
 			AllowEgress: cfg.Egress,
@@ -559,9 +562,7 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 		}
 		env.Status, env.SHA, env.LastError = domain.PreviewEnvReady, sha, ""
 	} else {
-		// Compose output and container logs may echo the injected
-		// password; keep it out of last_error, node output and tools.
-		err = errors.New(redactPreviewPassword(err.Error(), env.AdminPassword))
+		// The runner already masked the injected credential values.
 		env.Status, env.LastError = domain.PreviewEnvFailed, err.Error()
 	}
 	// Written even when the node context was cancelled while waiting, but
@@ -645,14 +646,6 @@ func (e *Engine) previewGitContext(ctx context.Context, userID int64, rc domain.
 	ctx = withRunGitCredentials(ctx, runtime.RunCredentials{GitHTTPCredentials: e.repo.GitHTTPCredentialSecrets(ctx, userID)})
 	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs([]domain.RepositoryContext{rc})))
 	return withRepositoryGit(ctx, rc)
-}
-
-// redactPreviewPassword replaces password in text with ***.
-func redactPreviewPassword(text, password string) string {
-	if password == "" {
-		return text
-	}
-	return strings.ReplaceAll(text, password, "***")
 }
 
 func randomHex(n int) (string, error) {

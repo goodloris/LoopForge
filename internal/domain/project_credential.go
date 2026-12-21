@@ -22,17 +22,26 @@ const (
 
 // PreviewPlatformVariables are set by the platform in every compose
 // preview; a credential cannot supply them.
-var PreviewPlatformVariables = []string{"LF_PREVIEW_ID", "PREVIEW_ADMIN_PASSWORD"}
+var PreviewPlatformVariables = []string{"LF_PREVIEW_ID"}
+
+// ProjectCredentialAccessNotesLimit caps a credential's access notes (runes).
+const ProjectCredentialAccessNotesLimit = 2000
 
 // ProjectCredential contains only information safe to return to project members.
 type ProjectCredential struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"projectId"`
-	Name      string    `json:"name"`
-	Kind      string    `json:"kind"`
-	Variables []string  `json:"variables"`
-	Disabled  bool      `json:"disabled"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID        string   `json:"id"`
+	ProjectID string   `json:"projectId"`
+	Name      string   `json:"name"`
+	Kind      string   `json:"kind"`
+	Variables []string `json:"variables"`
+	// VisibleVariables are the variables whose values project readers see
+	// on the demo environment cards the credential is injected into; all
+	// others stay write-only. AccessNotes is the project's own text for
+	// those cards and may reference visible variables as {{NAME}}.
+	VisibleVariables []string  `json:"visibleVariables"`
+	AccessNotes      string    `json:"accessNotes,omitempty"`
+	Disabled         bool      `json:"disabled"`
+	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
 type ProjectCredentialInput struct {
@@ -40,6 +49,10 @@ type ProjectCredentialInput struct {
 	Kind     string                           `json:"kind"`
 	Fields   []ProjectCredentialVariableInput `json:"fields"`
 	Disabled bool                             `json:"disabled"`
+	// VisibleVariables and AccessNotes: see ProjectCredential. Names refer
+	// to the saved (new) variable names.
+	VisibleVariables []string `json:"visibleVariables,omitempty"`
+	AccessNotes      string   `json:"accessNotes,omitempty"`
 	// Dotenv replaces Fields with the parsed variables of an env-file
 	// credential (create, or overwrite every value).
 	Dotenv string `json:"dotenv,omitempty"`
@@ -256,7 +269,59 @@ func (v ProjectCredentialInput) Validate() error {
 		}
 		names[key] = true
 	}
+	fields := make(map[string]bool, count)
+	for _, field := range v.Fields {
+		fields[field.Name] = true
+	}
+	visible := make(map[string]bool, len(v.VisibleVariables))
+	for _, name := range v.VisibleVariables {
+		if !fields[name] {
+			return fmt.Errorf("成员可见的变量 %s 不在凭据里", name)
+		}
+		visible[name] = true
+	}
+	if len([]rune(v.AccessNotes)) > ProjectCredentialAccessNotesLimit {
+		return fmt.Errorf("访问说明不能超过 %d 个字符", ProjectCredentialAccessNotesLimit)
+	}
+	for _, segment := range ParseAccessNotes(v.AccessNotes) {
+		if segment.Variable == "" {
+			continue
+		}
+		if !fields[segment.Variable] {
+			return fmt.Errorf("访问说明引用的 {{%s}} 不在凭据里", segment.Variable)
+		}
+		if !visible[segment.Variable] {
+			return fmt.Errorf("访问说明引用的 {{%s}} 不是成员可见的变量，请先把它设为成员可见", segment.Variable)
+		}
+	}
 	return nil
+}
+
+// AccessNoteSegment is one piece of a credential's access notes: literal
+// text, or a {{NAME}} reference to a variable.
+type AccessNoteSegment struct {
+	Text     string
+	Variable string
+}
+
+var accessNoteReference = regexp.MustCompile(`\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,127})\s*\}\}`)
+
+// ParseAccessNotes splits access notes into text and {{NAME}} references.
+// Anything that is not a well-formed reference stays text.
+func ParseAccessNotes(notes string) []AccessNoteSegment {
+	var out []AccessNoteSegment
+	rest := 0
+	for _, m := range accessNoteReference.FindAllStringSubmatchIndex(notes, -1) {
+		if m[0] > rest {
+			out = append(out, AccessNoteSegment{Text: notes[rest:m[0]]})
+		}
+		out = append(out, AccessNoteSegment{Variable: notes[m[2]:m[3]]})
+		rest = m[1]
+	}
+	if rest < len(notes) {
+		out = append(out, AccessNoteSegment{Text: notes[rest:]})
+	}
+	return out
 }
 
 // ProjectCredentialAccess applies the credential policy even for shared or

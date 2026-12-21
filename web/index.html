@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="/sync.css?v=20261118trigger">
   <link rel="stylesheet" href="/access.css?v=20261031v1">
   <link rel="stylesheet" href="/product-v3.css?v=20261030runs1">
-  <link rel="stylesheet" href="/product-v4.css?v=20261221previewenv">
+  <link rel="stylesheet" href="/product-v4.css?v=20261221previewaccess">
   <link rel="stylesheet" href="/app/harness-ui.css?v=20261031req1">
   <link rel="stylesheet" href="/app/project-credentials.css">
   <link rel="stylesheet" href="/assistant-models.css">
@@ -1173,6 +1173,10 @@
           <label class="pa-field"><span class="pa-field-l">首选沙箱 <i>可选</i></span>
             <select class="pa-input select" name="preferredSandboxId"></select>
             <span class="pa-fs-hint">用于自动选择沙箱的 LOOP。一次运行的多个仓库共用一个沙箱。</span>
+          </label>
+          <label class="pa-field"><span class="pa-field-l">演示环境凭据 <i>可选</i></span>
+            <select class="pa-input select" name="previewCredentialId"></select>
+            <span class="pa-fs-hint">部署这个仓库的演示环境时注入的项目凭据。LOOP 步骤或对话另选了凭据时以它们为准。</span>
           </label>
           <label class="pa-field pa-repo-branch-naming">
             <span class="pa-field-l">工作分支命名</span>

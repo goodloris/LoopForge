@@ -20,14 +20,28 @@ function load(extra = {}) {
 
 (async () => {
   const ctx = load();
-  const ready = {id: 'pe-0123456789', repositoryId: 'repo-a', status: 'ready', sha: 'abcdef0123456789', branch: 'feat/x', url: 'http://pe-0123456789.example.test:8088', adminPassword: 'pw<1>'};
-  let html = ctx.previewEnvCardsHTML({enabled: true, adminUser: 'preview', items: [ready]});
+  const ready = {id: 'pe-0123456789', repositoryId: 'repo-a', status: 'ready', sha: 'abcdef0123456789', branch: 'feat/x', url: 'http://pe-0123456789.example.test:8088', canOpen: true,
+    credential: {id: 'c1', name: 'demo'}, access: {notes: [{text: '后台 admin / '}, {variable: 'DEMO_PASSWORD', value: 'pw<1>'}], variables: [{name: 'DEMO_PASSWORD', value: 'pw<1>'}]}};
+  let html = ctx.previewEnvCardsHTML({enabled: true, items: [ready]});
   assert.match(html, /merchant-hub/);
   assert.match(html, /abcdef01/);
   assert.doesNotMatch(html, /abcdef0123456789</, 'SHA is shortened in the cell');
   assert.match(html, /data-preview-env-open="pe-0123456789"/);
   assert.match(html, /data-preview-env-destroy="pe-0123456789"/);
-  assert.match(html, /pw&lt;1>/, 'password is escaped');
+  // Access notes from the credential: text kept, value masked, copy carries it (escaped).
+  assert.match(html, /访问说明（凭据 demo）/);
+  assert.match(html, /后台 admin \/ <span class="preview-env-secret"/);
+  assert.match(html, /data-preview-env-copy="pw&lt;1>"/);
+  assert.doesNotMatch(html, />pw&lt;1></, 'the value is never shown in the card text');
+  assert.doesNotMatch(html, /管理员账号|preview \//, 'no platform admin account');
+  // Without notes, visible variables are listed by name.
+  html = ctx.previewEnvCardsHTML({items: [{...ready, access: {variables: [{name: 'DEMO_USER', value: 'admin'}]}}]});
+  assert.match(html, /<code>DEMO_USER<\/code><span class="preview-env-secret"/);
+  assert.match(ctx.previewEnvCardsHTML({items: [{...ready, credentialStale: true}]}), /重新部署后生效/);
+  // No credential or nothing visible: no access block.
+  html = ctx.previewEnvCardsHTML({items: [{...ready, access: undefined, credential: undefined}]});
+  assert.doesNotMatch(html, /访问说明/);
+  html = ctx.previewEnvCardsHTML({items: [ready]});
   assert.match(html, /data-tone="success"/);
 
   // On the run page an environment redeployed elsewhere says by whom.
@@ -43,16 +57,15 @@ function load(extra = {}) {
   // Public access: the ready URL is a link with a copy button; without it
   // (or while deploying) the URL is plain text and opens through the ticket.
   assert.doesNotMatch(html, /<a class="preview-env-url"/);
-  html = ctx.previewEnvCardsHTML({public: true, adminUser: 'preview', items: [ready]});
+  html = ctx.previewEnvCardsHTML({public: true, items: [ready]});
   assert.match(html, /<a class="preview-env-url" href="http:\/\/pe-0123456789\.example\.test:8088\/" target="_blank" rel="noopener noreferrer"/);
   assert.match(html, /data-preview-env-copy-url="http:\/\/pe-0123456789\.example\.test:8088\/"/);
   assert.doesNotMatch(ctx.previewEnvCardsHTML({public: true, items: [{...ready, status: 'deploying'}]}), /<a class="preview-env-url"/);
   assert.doesNotMatch(ctx.previewEnvCardsHTML({public: true, items: [{...ready, url: 'javascript:alert(1)'}]}), /<a class="preview-env-url"/);
 
-  // Outsiders get no password: no open button, a member-only hint instead.
-  html = ctx.previewEnvCardsHTML({adminUser: 'preview', items: [{...ready, adminPassword: undefined}]});
-  assert.doesNotMatch(html, /data-preview-env-open/);
-  assert.match(html, /仅项目成员可见/);
+  // Outsiders: canOpen false and no access block, so no open button.
+  html = ctx.previewEnvCardsHTML({items: [{...ready, canOpen: false, access: undefined}]});
+  assert.doesNotMatch(html, /data-preview-env-open|访问说明/);
 
   // Destroyed: no URL, no actions. Deploying: no destroy.
   html = ctx.previewEnvCardsHTML({items: [{...ready, status: 'destroyed'}]});
@@ -108,7 +121,7 @@ function load(extra = {}) {
 
   // Global list: source, project and removal rule facts; canDestroy hides the button.
   const ovCtx = load();
-  const overview = {enabled: true, adminUser: 'preview', conversationTtlSeconds: 0, items: [
+  const overview = {enabled: true, conversationTtlSeconds: 0, items: [
     {...ready, id: 'pe-chat', repositoryName: 'shop-web', source: 'conversation', conversationId: 'c-1', conversationTitle: 'Demo <chat>', conversationOwner: 'alice', conversationLive: true, projectId: 'p', projectName: 'Shop', retention: {rule: 'conversation'}, canDestroy: true},
     {...ready, id: 'pe-run', source: 'run', lastRunId: 'run-7', retention: {rule: 'manual'}, canDestroy: false},
     {...ready, id: 'pe-ttl', source: 'conversation', conversationId: 'c-2', conversationOwner: 'bob', conversationLive: true, retention: {rule: 'conversation_ttl', expiresAt: '2026-12-20T08:00:00Z'}, canDestroy: true}

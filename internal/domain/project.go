@@ -174,6 +174,11 @@ type Repository struct {
 	WorkBranchNaming *WorkBranchNaming `json:"workBranchNaming,omitempty"`
 	// PreferredSandboxID applies to LOOPs that select their sandbox automatically.
 	PreferredSandboxID string `json:"preferredSandboxId,omitempty"`
+	// PreviewCredentialID is the project credential injected into this
+	// repository's demo environments when the deploy (a conversation left on
+	// the repository default, or a LOOP step without its own credential)
+	// does not choose one; empty injects none.
+	PreviewCredentialID string `json:"previewCredentialId,omitempty"`
 }
 
 // PublicRepository strips the git token for API responses. Clone/push still

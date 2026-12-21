@@ -43,7 +43,7 @@ func TestPreviewEnvOverview(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	envs := []domain.PreviewEnvironment{
-		{ID: "pe-chat", ProjectID: "ov-proj", ConversationID: "ov-chat", Status: domain.PreviewEnvReady, AdminPassword: "chat-pw", DeployedAt: now},
+		{ID: "pe-chat", ProjectID: "ov-proj", ConversationID: "ov-chat", Status: domain.PreviewEnvReady, DeployedAt: now},
 		{ID: "pe-issue", ProjectID: "ov-proj", IssueID: "ov-issue", Status: domain.PreviewEnvReady, DeployedAt: now.Add(-time.Hour)},
 		{ID: "pe-other", ProjectID: "ov-other", LastRunID: "r", Status: domain.PreviewEnvFailed, DeployedAt: now.Add(-2 * time.Hour)},
 		{ID: "pe-gone", ProjectID: "ov-proj", Status: domain.PreviewEnvDestroyed},
@@ -114,7 +114,7 @@ func TestPreviewEnvOverview(t *testing.T) {
 		t.Fatalf("outsider ids = %v", ids(got))
 	}
 	owner := list("ov-owner", "?source=conversation")
-	if len(owner.Items) != 1 || owner.Items[0].ConversationTitle != "Owner's private chat" || owner.Items[0].AdminPassword != "chat-pw" || !owner.Items[0].CanDestroy {
+	if len(owner.Items) != 1 || owner.Items[0].ConversationTitle != "Owner's private chat" || !owner.Items[0].CanOpen || !owner.Items[0].CanDestroy {
 		t.Fatalf("owner conversation list = %+v", owner.Items)
 	}
 

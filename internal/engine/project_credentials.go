@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"agentflow/internal/domain"
 )
@@ -62,6 +63,44 @@ func (e *Engine) LoopPreviewCredential(ctx context.Context, run domain.Run, runn
 	}
 	if use, _ := domain.ProjectCredentialAccess(project, user.ID, e.repo.IsPlatformAdmin(user.LoginName)); !use {
 		return "", fmt.Errorf("运行责任人 %s 无权使用演示环境凭据「%s」", user.LoginName, meta.Name)
+	}
+	if reason := runner.PreviewCredentialsUnsupportedReason(); reason != "" {
+		return "", errors.New(reason)
+	}
+	return id, nil
+}
+
+// composePreviewCredential is the credential one repository's deploy
+// injects: the deploy's own choice (already checked by the caller), else,
+// with RepositoryDefaults, the repository's PreviewCredentialID, else none.
+// A repository default is checked like a choice: it must be enabled and
+// the deployer allowed to use the project's credentials, or the deploy of
+// that repository fails with the reason instead of running without it.
+func (e *Engine) composePreviewCredential(ctx context.Context, owner composePreviewOwner, runner domain.Runner, rc domain.RepositoryContext) (string, error) {
+	if owner.CredentialID != "" || !owner.RepositoryDefaults {
+		return owner.CredentialID, nil
+	}
+	repository, ok := e.repo.Repository(rc.RepositoryID)
+	id := strings.TrimSpace(repository.PreviewCredentialID)
+	if !ok || id == "" || owner.ProjectID == "" || repository.ProjectID != owner.ProjectID {
+		return "", nil
+	}
+	meta, found, err := e.repo.ProjectCredential(ctx, owner.ProjectID, id)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("读取演示环境凭据失败：%w", err)
+	case !found:
+		return "", fmt.Errorf("仓库设置的演示环境凭据已删除，请在仓库设置里重新选择")
+	case meta.Disabled:
+		return "", fmt.Errorf("仓库设置的演示环境凭据「%s」已停用", meta.Name)
+	}
+	project, found := e.repo.Project(owner.ProjectID)
+	user, signedIn := e.repo.User(owner.UserID)
+	if !found || !signedIn {
+		return "", fmt.Errorf("部署人无权使用仓库设置的演示环境凭据「%s」", meta.Name)
+	}
+	if use, _ := domain.ProjectCredentialAccess(project, user.ID, e.repo.IsPlatformAdmin(user.LoginName)); !use {
+		return "", fmt.Errorf("部署人 %s 无权使用仓库设置的演示环境凭据「%s」", user.LoginName, meta.Name)
 	}
 	if reason := runner.PreviewCredentialsUnsupportedReason(); reason != "" {
 		return "", errors.New(reason)

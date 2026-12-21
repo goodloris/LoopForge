@@ -1,6 +1,7 @@
 # LoopForge preview environment: this checkout's platform with a PostgreSQL
 # database, for UI and API acceptance before a PR is merged. See README.md.
-# The preview runner injects LF_PREVIEW_ID and PREVIEW_ADMIN_PASSWORD; nothing
+# The preview runner injects LF_PREVIEW_ID; the admin password comes from the
+# demo environment credential (DEMO_ADMIN_PASSWORD, see README.md). Nothing
 # here publishes a port or reaches the host Docker daemon.
 x-loopool-preview:
   service: platform
@@ -47,8 +48,9 @@ services:
         condition: service_healthy
     environment:
       AGENTFLOW_DATABASE_DSN: *dsn
-      # Optional in the file so `down` works without it; init refuses to run without it.
-      PREVIEW_ADMIN_PASSWORD: ${PREVIEW_ADMIN_PASSWORD:-}
+      # From the demo environment credential. Optional in the file so `down`
+      # works without it; init refuses to run without it.
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
       PGHOST: postgres
       PGUSER: loopforge
       PGPASSWORD: loopforge-preview
@@ -58,11 +60,11 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        [ -n "$$PREVIEW_ADMIN_PASSWORD" ] || { echo 'PREVIEW_ADMIN_PASSWORD is required' >&2; exit 1; }
+        [ -n "$$DEMO_ADMIN_PASSWORD" ] || { echo 'DEMO_ADMIN_PASSWORD is required: bind a demo environment credential that sets it' >&2; exit 1; }
         if [ ! -s /secrets/session ]; then
           (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/session)
         fi
-        printf '%s\n' "$$PREVIEW_ADMIN_PASSWORD" | loopforge-account -user admin -admin
+        printf '%s\n' "$$DEMO_ADMIN_PASSWORD" | loopforge-account -user admin -admin
         cat /migrations/001_baseline_extensions.sql /migrations/seed/*.sql /migrations/038_generic_sop_host_credentials.sql \
           | psql -X -q -v ON_ERROR_STOP=1
     volumes:

@@ -91,6 +91,8 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 		RepoURL            string  `json:"repoUrl"`
 		URL                string  `json:"url"`
 		PreferredSandboxID *string `json:"preferredSandboxId"`
+		// PreviewCredentialID: omitted keeps the stored value.
+		PreviewCredentialID *string `json:"previewCredentialId"`
 	}
 	if !decode(c, &body) {
 		return
@@ -125,6 +127,9 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择本项目或共享的非特权沙箱"})
 			return
 		}
+	}
+	if !h.applyRepositoryPreviewCredential(c, &v, existing, exists, body.PreviewCredentialID) {
+		return
 	}
 	if v.WorkBranchNaming != nil {
 		naming, err := repo.NormalizeRepositoryWorkBranchNaming(*v.WorkBranchNaming)

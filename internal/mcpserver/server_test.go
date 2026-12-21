@@ -227,7 +227,7 @@ func TestLocalInvokerForwardsIncomingAuth(t *testing.T) {
 	}
 }
 
-func TestPreviewEnvToolsAndPasswordRedaction(t *testing.T) {
+func TestPreviewEnvToolsAndAccessRedaction(t *testing.T) {
 	ops := map[string]application.Operation{}
 	for _, op := range application.PublicOperations() {
 		ops[op.Name] = op
@@ -236,9 +236,9 @@ func TestPreviewEnvToolsAndPasswordRedaction(t *testing.T) {
 	if !list.ReadOnly || list.Method != "GET" || deploy.ReadOnly || deploy.Method != "POST" || deploy.Path != "/api/assistant/sessions/{id}/preview-envs" || list.Path != deploy.Path {
 		t.Fatalf("preview tools = %+v %+v", list, deploy)
 	}
-	body := []byte(`{"adminUser":"preview","items":[{"id":"pe-1","adminPassword":"pw","seconds":12345678901234567}]}`)
+	body := []byte(`{"items":[{"id":"pe-1","access":{"variables":[{"name":"P","value":"pw-v"}]},"lastError":"boom pw-v","seconds":12345678901234567}]}`)
 	out := string(ToolResultBody(list, body))
-	if strings.Contains(out, "pw\"") || strings.Contains(out, "adminPassword") || !strings.Contains(out, "12345678901234567") || !strings.Contains(out, `"pe-1"`) {
+	if strings.Contains(out, "pw-v") || strings.Contains(out, `"access"`) || !strings.Contains(out, "boom ***") || !strings.Contains(out, "12345678901234567") || !strings.Contains(out, `"pe-1"`) {
 		t.Fatalf("redacted = %s", out)
 	}
 	if got := ToolResultBody(ops["runs_get"], body); string(got) != string(body) {

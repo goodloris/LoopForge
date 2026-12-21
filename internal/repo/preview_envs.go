@@ -21,7 +21,7 @@ func previewEnvFromRow(row previewEnvironmentRow) domain.PreviewEnvironment {
 	return domain.PreviewEnvironment{
 		ID: row.ID, ProjectID: row.ProjectID, IssueID: row.IssueID, ConversationID: row.ConversationID, RepositoryID: row.RepositoryID,
 		RunnerID: row.RunnerID, LastRunID: row.LastRunID, Branch: row.Branch, SHA: row.SHA,
-		Status: row.Status, URL: row.URL, AdminPassword: row.AdminPassword, LastError: row.LastError, ClaimNonce: row.ClaimNonce,
+		Status: row.Status, URL: row.URL, LastError: row.LastError, ClaimNonce: row.ClaimNonce,
 		CredentialID: row.CredentialID, DeployedBy: row.DeployedBy,
 		DeployedAt: timeOrZero(row.DeployedAt), DestroyedAt: timeOrZero(row.DestroyedAt),
 		CreatedAt: timeOrZero(row.Created), UpdatedAt: timeOrZero(row.Updated),
@@ -86,8 +86,7 @@ func (r *PreviewsRepo) LivePreviewEnvironments() []domain.PreviewEnvironment {
 // deployer died), or from a deploying claim of the same run (a new attempt
 // of that run takes over its own earlier attempt; conversation deploys, which
 // set env.ConversationID, never take over a claim). Concurrent first deploys
-// therefore create exactly one row and one password; the stored admin
-// password wins over env.AdminPassword. A row recorded on another runner and
+// therefore create exactly one row. A row recorded on another runner and
 // not destroyed is never claimed: ErrPreviewEnvOnOtherRunner with the current
 // row. On success the stored row is returned; otherwise the current row with
 // ok=false.
@@ -100,7 +99,7 @@ func (r *PreviewsRepo) ClaimPreviewEnvironmentDeploy(env domain.PreviewEnvironme
 	row := previewEnvironmentRow{
 		ID: id, ProjectID: env.ProjectID, IssueID: env.IssueID, ConversationID: env.ConversationID, RepositoryID: env.RepositoryID, RunnerID: env.RunnerID,
 		LastRunID: env.LastRunID, Branch: env.Branch, Status: domain.PreviewEnvDeploying, URL: env.URL,
-		AdminPassword: env.AdminPassword, ClaimNonce: nonce, CredentialID: env.CredentialID, DeployedBy: env.DeployedBy, Created: &now, Updated: &now,
+		ClaimNonce: nonce, CredentialID: env.CredentialID, DeployedBy: env.DeployedBy, Created: &now, Updated: &now,
 	}
 	err := r.DB.Create(&row).Error
 	if err == nil {
@@ -125,7 +124,6 @@ func (r *PreviewsRepo) ClaimPreviewEnvironmentDeploy(env domain.PreviewEnvironme
 			"last_run_id": env.LastRunID, "branch": env.Branch, "url": env.URL, "status": domain.PreviewEnvDeploying,
 			"claim_nonce": nonce, "last_error": "", "destroyed_at": nil, "updated_at": now,
 			"credential_id": env.CredentialID, "deployed_by": env.DeployedBy,
-			"admin_password": gorm.Expr("CASE WHEN admin_password = '' THEN ? ELSE admin_password END", env.AdminPassword),
 		})
 	if claimed.Error != nil {
 		return domain.PreviewEnvironment{}, false, claimed.Error

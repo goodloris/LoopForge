@@ -1706,9 +1706,15 @@ html[data-theme="dark"] .agent-studio-v2{box-shadow:0 18px 56px rgba(0,0,0,.42),
 .preview-env-label{color:var(--hui-muted);font-size:11px;line-height:16px}
 .preview-env-value{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0;color:var(--hui-text);font-size:12.5px;font-weight:500;line-height:20px}
 .preview-env-access .preview-env-value{flex-wrap:nowrap}
+/* Access notes are the project's own text: they wrap; masked values sit inline with their copy button. */
+.preview-env-access .preview-env-field-access .preview-env-value{flex-direction:column;align-items:stretch;gap:6px}
+.preview-env-notes{white-space:pre-wrap;overflow-wrap:anywhere;font-weight:400;line-height:26px}
+.preview-env-notes .preview-env-secret,.preview-env-notes .button{display:inline-flex;vertical-align:middle;margin:0 2px}
+.preview-env-variable{display:flex;align-items:center;gap:8px;min-width:0}
+.preview-env-variable code{font-family:var(--hui-mono);font-size:12px;color:var(--hui-muted)}
 .preview-env-value>.button{flex:none}
 .preview-env-url,.preview-env-secret{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.preview-env-secret{font-family:var(--hui-mono);font-size:12px}
+.preview-env-secret{font-family:var(--hui-mono);font-size:12px;letter-spacing:1px}
 .preview-env-source.button{display:block;line-height:30px;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .preview-env-value .preview-env-note{flex-basis:100%;font-weight:400}
 .preview-env-error{margin:0;color:var(--hui-error);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}

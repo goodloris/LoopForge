@@ -41,10 +41,9 @@ type previewEnvOverviewItem struct {
 }
 
 type previewEnvOverview struct {
-	Enabled   bool   `json:"enabled"`
-	Public    bool   `json:"public"`
-	Reason    string `json:"reason,omitempty"`
-	AdminUser string `json:"adminUser"`
+	Enabled bool   `json:"enabled"`
+	Public  bool   `json:"public"`
+	Reason  string `json:"reason,omitempty"`
 	// ConversationTTLSeconds is how long a conversation environment lives
 	// after its last deploy; 0 means as long as its conversation.
 	ConversationTTLSeconds int64                    `json:"conversationTtlSeconds"`
@@ -125,7 +124,7 @@ func (h *previewEnvHandlers) all(c *gin.Context) {
 		if source != "" && item.Source != source {
 			continue
 		}
-		// envReader once per environment: it gates the row, the password
+		// envReader once per environment: it gates the row, the access block
 		// and, for project-less environments, destroying.
 		if !h.envReader(c, env) {
 			continue
@@ -171,7 +170,7 @@ func (h *previewEnvHandlers) all(c *gin.Context) {
 	})
 	reason := h.engine.ComposePreview().Problem()
 	c.JSON(http.StatusOK, previewEnvOverview{
-		Enabled: reason == "", Public: reason == "" && h.publicOn(), Reason: reason, AdminUser: engine.PreviewAdminUser,
+		Enabled: reason == "", Public: reason == "" && h.publicOn(), Reason: reason,
 		ConversationTTLSeconds: int64(h.engine.ComposePreviewConversationTTL() / time.Second),
 		Items:                  items,
 	})
