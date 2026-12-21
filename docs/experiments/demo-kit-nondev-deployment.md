@@ -161,3 +161,16 @@
 - **中severity 的体验补齐**：R-A（Quick setup 装错角色集，非研发按 README @应用搭建助手 会找不到）、R-C（引导让已就绪用户重做 fork/建项目）、R-F（话术说建「Custom」类型、实际配套的是「环境变量文件」）。这些不会卡死，但每一处都会制造一次"要问人"的摩擦。
 
 **最短补齐路径**：先修 R-G 这条唯一的高危项（部署回调幂等重试/友好报错 + 修边缘代理拦截根因）；R-E 视团队约定加一个"默认走工作分支"的开关；再顺带校正 R-A/R-C/R-F 的引导话术与角色装配，非研发即可真正零介入走完 0–4。
+
+### R-H（高）：部署成功后容器停止，链接持续 502，平台仍显示 ready
+
+- **现象**：`pe-c092ab6e8a`（sha `68b71f2`）部署后正常，约 1.5 小时后根路径和 `/api/health` 都持续返回 `502`（`server: Caddy`）。不存在的环境 ID 返回 `404 unknown preview`，说明路由还在、后端容器没响应。预览主机 `preview01` 在线、Caddy 在跑。`preview_envs_list` 一直显示 `status: ready`。
+- **根因（两个缺口叠加）**：
+  1. 脚手架 `.loopool/preview/compose.yaml` 的 `web` 服务没有 `restart` 策略，容器退出后不会被拉起，`healthcheck` 失败也只是标成 unhealthy。
+  2. 平台的 `ready` 只是部署时写入 runner 本地 `state.json` 的状态，之后不再探活。
+- **加重因素**：`internal/runner/preview_env.go` 的 `previewDeployUnchanged()` 在 SHA、host、egress、凭据摘要都没变时直接返回 ready，不执行 `compose up`，也不检查容器是否在跑。所以同提交、同凭据"重新发布"修不好。
+- **容器为什么退出**：未查明，需要在 `preview01` 上看 `docker inspect`（`ExitCode`/`OOMKilled`）和容器日志。
+- **临时恢复（已做）**：给凭据加了一个无害变量 `PREVIEW_REDEPLOY_NONCE`，让凭据摘要变化，再重新发布，从而强制执行 `compose up`。13:43 恢复：`/api/health` 返回 200，`theme: dark`、`payment: real`。
+- **修复**：
+  - 脚手架：`web` 加 `restart: unless-stopped`，已提 PR https://github.com/goodloris/demo-kit/pull/1 。
+  - LoopForge：跳过同 SHA 部署之前先确认容器在跑；部署后定期探活，失败时把状态改为 failed，让用户看得到。
