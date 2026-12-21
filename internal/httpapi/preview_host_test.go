@@ -103,7 +103,7 @@ func TestPreviewHostSettingLifecycle(t *testing.T) {
 	}
 
 	// Off: the problem points at the runners page.
-	if got := view(call("ph-member", h.get, http.MethodGet, "", "")); got.Enabled || got.Source != "" || got.CanManage || !strings.Contains(got.Problem, "设为预览主机") {
+	if got := view(call("ph-member", h.get, http.MethodGet, "", "")); got.Enabled || got.Source != "" || got.CanManage || !strings.Contains(got.Problem, "设为演示主机") {
 		t.Fatalf("initial view = %+v", got)
 	}
 	if v := heartbeatVersion(hostToken); v != 0 {

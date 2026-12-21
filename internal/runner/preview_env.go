@@ -81,7 +81,7 @@ func (d *Daemon) executePreviewDeploy(ctx context.Context, task domain.RunnerTas
 		}
 		cred := previewCredential{env: task.ProjectCredentialEnv, kind: task.ProjectCredentialKind}
 		if len(task.ProjectCredentialIDs) > 0 && len(cred.env) == 0 {
-			return domain.RunnerPreviewResult{}, errors.New("未收到预览凭据")
+			return domain.RunnerPreviewResult{}, errors.New("未收到演示环境凭据")
 		}
 		return d.previewDeploy(ctx, task.Invocation, spec, cred)
 	})
@@ -160,11 +160,11 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	}
 	cred.env = previewInjectable(cred.env)
 	if len(cred.env) > 0 && !d.composeEnvFileRaw(ctx) {
-		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed, SHA: spec.SHA}, errors.New("预览主机的 Docker Compose 不支持 env_file 的 format: raw，请升级 Docker Compose 后再注入预览凭据")
+		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed, SHA: spec.SHA}, errors.New("演示主机的 Docker Compose 不支持 env_file 的 format: raw，请升级 Docker Compose 后再注入演示环境凭据")
 	}
 	envDigest, err := d.previewEnvDigest(cred.env)
 	if err != nil {
-		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed, SHA: spec.SHA}, fmt.Errorf("preview credential digest: %w", err)
+		return domain.RunnerPreviewResult{Status: domain.PreviewEnvFailed, SHA: spec.SHA}, fmt.Errorf("demo environment credential digest: %w", err)
 	}
 	// Everything reported back (errors, compose output, container logs)
 	// passes the credential redactor; state.json keeps no output.
@@ -253,7 +253,7 @@ func (d *Daemon) previewDeploy(ctx context.Context, inv *domain.RunnerInvocation
 	if len(cred.env) > 0 {
 		path, cleanup, err := writePreviewEnvFile(base, cred.env)
 		if err != nil {
-			return failed(sha, "", fmt.Errorf("write preview credential env file: %w", err))
+			return failed(sha, "", fmt.Errorf("write demo environment credential env file: %w", err))
 		}
 		// Containers keep their environment after up; nothing reads the file
 		// later (teardown only uses -p), so it never outlives the deploy.

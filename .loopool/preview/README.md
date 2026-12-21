@@ -16,7 +16,7 @@ SOP 在人工验收前，由预览主机上的 runner 用本目录的 `compose.y
 
 ## 账号
 
-- 用户名 `admin`，密码为平台注入的 `PREVIEW_ADMIN_PASSWORD`（预览环境卡片里可见），平台管理员。
+- 用户名 `admin`，密码为平台注入的 `PREVIEW_ADMIN_PASSWORD`（界面上「演示环境」卡片里可见），平台管理员。
 - 关闭了自助注册（`AGENTFLOW_ALLOW_SIGNUP=false`）；需要别的账号时，管理员可在平台管理里给同事开账号。
 - 演示数据：seed 带来「体验项目」（`welcome`，归 `admin`，绑定 `welcome-workflow`）和内置 SOP 模板、角色等公共目录。
 

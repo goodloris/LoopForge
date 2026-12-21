@@ -1,6 +1,6 @@
 // Compose preview environment cards (docs/proposals/compose-preview-environments.md),
-// shared by the run detail「预览环境」tab, the requirement drawer's delivery tab
-// and the 执行机器 page's global「预览环境」section.
+// shared by the run detail「演示环境」tab, the requirement drawer's delivery tab
+// and the 执行机器 page's global「演示环境」section.
 // The list comes from GET /api/runs/:id/preview-envs, /api/issues/:id/preview-envs
 // or, for the global section, GET /api/preview-envs.
 const PREVIEW_ENV_STATUS={
@@ -49,13 +49,13 @@ function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false,opts={}){
   const live=env.status!=='destroyed'&&env.status!=='destroying';
   const direct=publicAccess&&env.status==='ready'&&/^https?:\/\//.test(env.url||'');
   const url=!env.url||!live?'—':direct
-    ?`<a class="preview-env-url" href="${escapeHTML(env.url)}/" target="_blank" rel="noopener noreferrer" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</a><button type="button" class="button ghost small" data-preview-env-copy-url="${escapeHTML(env.url)}/" aria-label="${escapeHTML(previewEnvT('复制预览链接','Copy preview link'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
+    ?`<a class="preview-env-url" href="${escapeHTML(env.url)}/" target="_blank" rel="noopener noreferrer" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</a><button type="button" class="button ghost small" data-preview-env-copy-url="${escapeHTML(env.url)}/" aria-label="${escapeHTML(previewEnvT('复制演示环境链接','Copy demo environment link'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
     :`<code class="preview-env-url" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</code>`;
   const password=env.adminPassword
     ?`<code>${escapeHTML(adminUser)}</code> / <code data-preview-env-secret>${escapeHTML(env.adminPassword)}</code><button type="button" class="button ghost small" data-preview-env-copy="${escapeHTML(env.adminPassword)}" aria-label="${escapeHTML(previewEnvT('复制管理员密码','Copy admin password'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
     :`<span class="muted">${escapeHTML(previewEnvT('仅项目成员可见','Visible to project members'))}</span>`;
   const actions=[
-    env.status==='ready'&&env.adminPassword?`<button type="button" class="button primary small" data-preview-env-open="${id}">${escapeHTML(previewEnvT('打开预览','Open preview'))}</button>`:'',
+    env.status==='ready'&&env.adminPassword?`<button type="button" class="button primary small" data-preview-env-open="${id}">${escapeHTML(previewEnvT('打开演示环境','Open demo environment'))}</button>`:'',
     opts.canDestroy!==false&&previewEnvDestroyLabel(env)?`<button type="button" class="button danger-outline small" data-preview-env-destroy="${id}">${escapeHTML(previewEnvDestroyLabel(env))}</button>`:''
   ].join('');
   const error=env.lastError?`<p class="preview-env-error">${escapeHTML(env.lastError)}</p>`:'';
@@ -64,12 +64,12 @@ function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false,opts={}){
 // list: undefined while loading, {error} on failure, or the API payload.
 // runId marks the run page, where redeployed environments are labelled.
 function previewEnvCardsHTML(list,runId=''){
-  if(!list)return `<div class="workspace-loading"><span class="workspace-spinner"></span><b>${escapeHTML(previewEnvT('正在读取预览环境','Loading preview environments'))}</b></div>`;
-  if(list.error)return `<div class="workspace-unavailable"><span>!</span><b>${escapeHTML(previewEnvT('预览环境加载失败','Failed to load preview environments'))}</b><p>${escapeHTML(list.error)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('重试','Retry'))}</button></div>`;
+  if(!list)return `<div class="workspace-loading"><span class="workspace-spinner"></span><b>${escapeHTML(previewEnvT('正在读取演示环境','Loading demo environments'))}</b></div>`;
+  if(list.error)return `<div class="workspace-unavailable"><span>!</span><b>${escapeHTML(previewEnvT('演示环境加载失败','Failed to load demo environments'))}</b><p>${escapeHTML(list.error)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('重试','Retry'))}</button></div>`;
   const items=list.items||[];
   if(!items.length){
-    const hint=list.enabled===false&&list.reason?list.reason:previewEnvT('「部署预览环境」步骤完成后，每个含 compose 文件的仓库会在这里出现一个环境。','After the preview deploy step, each repository with a compose file gets an environment here.');
-    return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('还没有预览环境','No preview environments yet'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
+    const hint=list.enabled===false&&list.reason?list.reason:previewEnvT('「部署演示环境」步骤完成后，每个含 compose 文件的仓库会在这里出现一个环境。','After the demo environment deploy step, each repository with a compose file gets an environment here.');
+    return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('还没有演示环境','No demo environments yet'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
   }
   return `<div class="preview-env-list">${items.map(env=>previewEnvCardHTML(env,list.adminUser||'preview',runId,!!list.public)).join('')}</div>`;
 }
@@ -88,17 +88,17 @@ async function openPreviewEnv(envId,button){
     if(tab)tab.location.href=res.url;else window.open(res.url,'_blank','noopener');
   }catch(err){
     tab?.close();
-    toast(previewEnvT('打开预览失败：','Could not open preview: ')+String(err?.message||err),'err');
+    toast(previewEnvT('打开演示环境失败：','Could not open demo environment: ')+String(err?.message||err),'err');
   }finally{
     if(button)button.disabled=false;
   }
 }
 async function destroyPreviewEnv(envId,reload){
-  const ok=await afConfirm({title:previewEnvT('销毁预览环境','Destroy preview environment'),message:previewEnvT('将停止并删除该预览环境的容器、卷和路由，URL 随之失效。重新运行 LOOP 会以同一地址重建。','Stops and removes the containers, volumes and route of this environment; its URL stops working. Rerunning the LOOP rebuilds it at the same address.'),danger:true,confirmText:previewEnvT('确认销毁','Destroy')});
+  const ok=await afConfirm({title:previewEnvT('销毁演示环境','Destroy demo environment'),message:previewEnvT('将停止并删除该演示环境的容器、卷和路由，URL 随之失效。重新运行 LOOP 会以同一地址重建。','Stops and removes the containers, volumes and route of this environment; its URL stops working. Rerunning the LOOP rebuilds it at the same address.'),danger:true,confirmText:previewEnvT('确认销毁','Destroy')});
   if(!ok)return;
   try{
     await api(`/api/preview-envs/${encodeURIComponent(envId)}`,{method:'DELETE'});
-    toast(previewEnvT('已开始销毁预览环境','Teardown started'),'ok');
+    toast(previewEnvT('已开始销毁演示环境','Teardown started'),'ok');
   }catch(err){
     toast(String(err?.message||err),'err');
   }
@@ -108,7 +108,7 @@ function bindPreviewEnvCards(host,reload){
   if(!host)return;
   host.querySelectorAll('[data-preview-env-open]').forEach(b=>b.onclick=()=>openPreviewEnv(b.dataset.previewEnvOpen,b));
   host.querySelectorAll('[data-preview-env-copy]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopy,previewEnvT('管理员密码已复制','Admin password copied')));
-  host.querySelectorAll('[data-preview-env-copy-url]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopyUrl,previewEnvT('预览链接已复制','Preview link copied')));
+  host.querySelectorAll('[data-preview-env-copy-url]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopyUrl,previewEnvT('演示环境链接已复制','Demo environment link copied')));
   host.querySelectorAll('[data-preview-env-destroy]').forEach(b=>b.onclick=()=>destroyPreviewEnv(b.dataset.previewEnvDestroy,reload));
   host.querySelectorAll('[data-preview-env-refresh]').forEach(b=>b.onclick=()=>reload?.());
 }
@@ -177,7 +177,7 @@ function previewEnvOverviewHTML(list,rule=''){
   const items=(list.items||[]).filter(item=>!rule||item.retention?.rule===rule);
   if(!items.length){
     const hint=rule?previewEnvT('没有符合这条回收规则的环境。','No environment matches this removal rule.'):(list.enabled===false&&list.reason?list.reason:previewEnvT('LOOP 或对话部署预览后，环境会出现在这里。','Environments appear here once a LOOP or a conversation deploys a preview.'));
-    return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('没有运行中的预览环境','No live preview environments'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
+    return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('没有运行中的演示环境','No live demo environments'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
   }
   return `<div class="preview-env-list">${items.map(item=>previewEnvCardHTML(item,list.adminUser||'preview','',!!list.public,{facts:previewEnvOverviewFactsHTML(item),canDestroy:item.canDestroy})).join('')}</div>`;
 }

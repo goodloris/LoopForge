@@ -240,10 +240,10 @@ func (r Runner) PreviewCredentialsUnsupportedReason() string {
 		if version == "" {
 			version = "未知"
 		}
-		return fmt.Sprintf("预览主机版本 %s 过低，需升级至 %s 及以上才能注入预览凭据", version, RunnerVersionPreviewCredentials)
+		return fmt.Sprintf("演示主机版本 %s 过低，需升级至 %s 及以上才能注入演示环境凭据", version, RunnerVersionPreviewCredentials)
 	}
 	if r.PreviewHost != nil && !r.PreviewHost.EnvFileRaw {
-		return "预览主机的 Docker Compose 不支持 env_file 的 format: raw，请升级 Docker Compose 后再注入预览凭据"
+		return "演示主机的 Docker Compose 不支持 env_file 的 format: raw，请升级 Docker Compose 后再注入演示环境凭据"
 	}
 	return ""
 }
@@ -319,7 +319,7 @@ func (r Runner) ComposePreviewUnsupportedReason() string {
 	if version == "" {
 		version = "未知"
 	}
-	return fmt.Sprintf("执行机器版本 %s 过低，需升级至 %s 及以上才能部署 Compose 预览环境", version, RunnerVersionComposePreview)
+	return fmt.Sprintf("执行机器版本 %s 过低，需升级至 %s 及以上才能部署演示环境", version, RunnerVersionComposePreview)
 }
 
 const RunnerVersionCodeBuddyEnterprise = "0.13.6"

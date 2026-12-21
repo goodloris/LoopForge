@@ -3391,7 +3391,7 @@ function renderRunDetail(r){
   if(previewEnabled)allowedTabs.splice(4,0,'preview');
   const runDetailTab=allowedTabs.includes(state.runDetailTab)?state.runDetailTab:'overview';
   const runTabs=['overview:概览','trace:实时轨迹','logs:Worker日志','workspace:工作区'];
-  if(previewEnabled)runTabs.push(runPreviewIsCompose(r)?'preview:预览环境':'preview:前端预览');
+  if(previewEnabled)runTabs.push(runPreviewIsCompose(r)?'preview:演示环境':'preview:前端预览');
   runTabs.push('eval:智能评测');
   const nodeOutputText=nr.output?displayNodeOutput(nr.output):'';
   const nodeKBReads=nodeKnowledgeReadsForAttempt(nr);

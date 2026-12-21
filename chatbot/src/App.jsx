@@ -53,6 +53,7 @@ import {
 } from "./knowledge-citations.js";
 import { DraftCard } from "./SidePanel";
 import ArtifactPanel from "./ArtifactPanel";
+import { liveDemoEnvCount } from "./demo-envs.js";
 import { useWorkspaceChanges } from "./useWorkspaceChanges";
 import { localId } from "./local-id.js";
 import RunAlerts from "./RunAlerts";
@@ -1686,9 +1687,13 @@ export default function App() {
             <>
               <button
                 role="menuitem"
-                onClick={() => {
-                  void chat.archive(s.id, !archived);
+                onClick={async () => {
                   closeMenu();
+                  // Archiving tears the conversation's demo environments
+                  // down; confirm when some are running.
+                  const demoEnvs = archived ? 0 : await liveDemoEnvCount(s.id);
+                  if (demoEnvs) setDialog({ type: "archive", session: s, demoEnvs });
+                  else void chat.archive(s.id, !archived);
                 }}
               >
                 <HarnessIcon name="history" size={15} />
@@ -1697,9 +1702,9 @@ export default function App() {
               <button
                 role="menuitem"
                 className="danger"
-                onClick={() => {
-                  setDialog({ type: "delete", session: s });
+                onClick={async () => {
                   closeMenu();
+                  setDialog({ type: "delete", session: s, demoEnvs: await liveDemoEnvCount(s.id) });
                 }}
               >
                 <HarnessIcon name="trash" size={15} />
@@ -3231,6 +3236,7 @@ export default function App() {
             {
               search: "搜索会话",
               delete: "删除会话",
+              archive: "归档会话",
               edit: dialog.fork ? "创建分支" : "编辑消息",
               settings: "设置",
               advanced: "高级设置",
@@ -3238,20 +3244,23 @@ export default function App() {
           }
           onClose={closeDialog}
           footer={
-            ["edit", "delete"].includes(dialog.type) ? (
+            ["edit", "delete", "archive"].includes(dialog.type) ? (
               <>
                 <button className="quiet-button" onClick={closeDialog}>
                   取消
                 </button>
                 <button
                   className={
-                    dialog.type === "delete"
+                    dialog.type === "delete" || dialog.type === "archive"
                       ? "danger-button"
                       : "primary-button"
                   }
                   onClick={async () => {
                     if (dialog.type === "delete") {
                       await chat.remove(dialog.session.id);
+                      closeDialog();
+                    } else if (dialog.type === "archive") {
+                      await chat.archive(dialog.session.id, true);
                       closeDialog();
                     } else {
                       const stored = await chat.edit(
@@ -3266,10 +3275,12 @@ export default function App() {
                       }
                     }
                   }}
-                  disabled={dialog.type !== "delete" && !dialog.value?.trim()}
+                  disabled={dialog.type === "edit" && !dialog.value?.trim()}
                 >
                   {dialog.type === "delete"
                     ? "删除"
+                    : dialog.type === "archive"
+                      ? "归档并销毁"
                     : dialog.fork
                       ? "创建并继续"
                       : "保存并重新生成"}
@@ -3341,6 +3352,19 @@ export default function App() {
               {uiText(
                 <>删除“<span data-i18n-skip="">{dialog.session.title}</span>”的聊天记录？本对话里还没提交 MR 的需求单会一并删除，已提交 MR 的需求和已保存的 LOOP 会保留。</>,
                 <>Delete conversation “<span data-i18n-skip="">{dialog.session.title}</span>”? Unsubmitted requirements created in this chat will also be deleted; requirements with a PR/MR and saved LOOPs are kept.</>,
+              )}
+              {dialog.demoEnvs
+                ? uiText(
+                    ` 本对话正在运行的 ${dialog.demoEnvs} 个演示环境也会销毁，链接随之失效，里面的数据不会保留。`,
+                    ` Its ${dialog.demoEnvs} running demo environment(s) will also be torn down; their links stop working and their data is not kept.`,
+                  )
+                : null}
+            </p>
+          ) : dialog.type === "archive" ? (
+            <p>
+              {uiText(
+                <>归档“<span data-i18n-skip="">{dialog.session.title}</span>”会销毁本对话正在运行的 {dialog.demoEnvs} 个演示环境，链接随之失效，里面的数据不会保留。恢复会话后需要重新部署。</>,
+                <>Archiving “<span data-i18n-skip="">{dialog.session.title}</span>” tears down its {dialog.demoEnvs} running demo environment(s); their links stop working and their data is not kept. After restoring the conversation, deploy again.</>,
               )}
             </p>
           ) : dialog.type === "edit" ? (

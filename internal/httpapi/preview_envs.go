@@ -92,6 +92,9 @@ type previewEnvList struct {
 	// Egress is the preview host's outbound switch for new deploys.
 	Egress              bool `json:"egress"`
 	CanSelectCredential bool `json:"canSelectCredential,omitempty"`
+	// Retention maps each environment id to what removes it besides a
+	// manual teardown, for the card's retention line.
+	Retention map[string]engine.PreviewRetention `json:"retention"`
 }
 
 func (h *previewEnvHandlers) list(c *gin.Context, items []domain.PreviewEnvironment) {
@@ -113,8 +116,30 @@ func (h *previewEnvHandlers) respondList(c *gin.Context, items []domain.PreviewE
 	reason := cfg.Problem()
 	out := extra
 	out.Egress = cfg.Egress
+	out.Retention = h.retentionOf(items, session)
 	out.Enabled, out.Public, out.Reason, out.AdminUser, out.Items = reason == "", reason == "" && h.publicOn(), reason, engine.PreviewAdminUser, items
 	c.JSON(http.StatusOK, out)
+}
+
+// retentionOf computes each environment's retention rule. A conversation
+// environment is live while its conversation exists and is not archived;
+// session, when given, answers for its own environments without a lookup.
+func (h *previewEnvHandlers) retentionOf(items []domain.PreviewEnvironment, session *domain.AssistantSession) map[string]engine.PreviewRetention {
+	out := make(map[string]engine.PreviewRetention, len(items))
+	for _, env := range items {
+		live := false
+		switch {
+		case env.ConversationID == "":
+		case session != nil && env.ConversationID == session.ID:
+			live = !session.Archived
+		default:
+			if s, ok := h.repo.AssistantSessionMetadata(env.ConversationID); ok {
+				live = !s.Archived
+			}
+		}
+		out[env.ID] = h.engine.PreviewRetentionOf(env, live)
+	}
+	return out
 }
 
 // publicOn reports whether preview URLs currently open without a ticket.
@@ -182,11 +207,11 @@ func (h *previewEnvHandlers) ticket(c *gin.Context) {
 		return
 	}
 	if !h.envReader(c, env) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以打开该预览环境"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以打开该演示环境"})
 		return
 	}
 	if env.Status != domain.PreviewEnvReady {
-		c.JSON(http.StatusConflict, gin.H{"error": "预览环境当前状态为 " + env.Status + "，部署完成后才能打开"})
+		c.JSON(http.StatusConflict, gin.H{"error": "演示环境当前状态为 " + env.Status + "，部署完成后才能打开"})
 		return
 	}
 	if problem := h.engine.ComposePreview().Problem(); problem == "" && h.publicOn() {
@@ -239,7 +264,7 @@ func (h *previewEnvHandlers) destroy(c *gin.Context) {
 		// requirement may destroy it, as they may publish it.
 	case env.ProjectID == "":
 		if !h.envReader(c, env) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员或运行责任人可以销毁该预览环境"})
+			c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员或运行责任人可以销毁该演示环境"})
 			return
 		}
 	case !h.requireProjectWriter(c, env.ProjectID):
@@ -252,12 +277,12 @@ func (h *previewEnvHandlers) destroy(c *gin.Context) {
 	}
 	if !claimed {
 		reason := map[string]string{
-			domain.PreviewEnvDeploying:  "预览环境正在部署，完成后再销毁",
-			domain.PreviewEnvDestroying: "预览环境正在销毁，请等待完成",
-			domain.PreviewEnvDestroyed:  "预览环境已销毁",
+			domain.PreviewEnvDeploying:  "演示环境正在部署，完成后再销毁",
+			domain.PreviewEnvDestroying: "演示环境正在销毁，请等待完成",
+			domain.PreviewEnvDestroyed:  "演示环境已销毁",
 		}[current.Status]
 		if reason == "" {
-			reason = "预览环境当前状态为 " + current.Status + "，无法销毁"
+			reason = "演示环境当前状态为 " + current.Status + "，无法销毁"
 		}
 		c.JSON(http.StatusConflict, gin.H{"error": reason, "status": current.Status})
 		return
@@ -363,11 +388,11 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		return
 	}
 	if s.Shared || s.RunID != "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "LOOP 任务会话由 LOOP 的「部署预览环境」节点发布预览"})
+		c.JSON(http.StatusConflict, gin.H{"error": "LOOP 任务会话由 LOOP 的「部署演示环境」节点部署演示环境"})
 		return
 	}
 	if s.UserID != user.ID && !h.projectWriterAllowed(c, s.ProjectID, user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目 Owner、维护者、成员或对话发起人可以发布预览"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目 Owner、维护者、成员或对话发起人可以部署演示环境"})
 		return
 	}
 	if problem := h.engine.ComposePreview().Problem(); problem != "" {
@@ -381,7 +406,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 	}
 	// Pushing a borrowed SOP workspace writes the SOP's work branch.
 	if !run.IsWorkspace() && !h.projectWriterAllowed(c, s.ProjectID, user.ID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "对话借用了 LOOP 工作区，发布预览会推送 LOOP 的工作分支，需要项目写权限"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "对话借用了 LOOP 工作区，部署演示环境会推送 LOOP 的工作分支，需要项目写权限"})
 		return
 	}
 	credentialID, status, problem := h.conversationPreviewCredential(c, s, user.ID)
@@ -420,7 +445,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 	})
 	if errors.Is(err, repo.ErrWorkspaceInUse) {
 		c.Header("Retry-After", "2")
-		c.JSON(http.StatusConflict, gin.H{"error": "工作区正在被对话或其他操作使用（例如助手正在改代码或保存快照），稍后再发布", "code": "workspace_busy"})
+		c.JSON(http.StatusConflict, gin.H{"error": "工作区正在被对话或其他操作使用（例如助手正在改代码或保存快照），稍后再部署", "code": "workspace_busy"})
 		return
 	}
 	if err != nil {

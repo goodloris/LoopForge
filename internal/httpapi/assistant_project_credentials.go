@@ -219,7 +219,7 @@ func (h *assistantHandlers) sessionPreviewCredential(c *gin.Context) {
 	id := strings.TrimSpace(*body.CredentialID)
 	if id != "" {
 		if !sessionSupportsProjectCredentials(session) || session.ProjectID == "" {
-			c.JSON(http.StatusForbidden, gin.H{"error": "只有项目里的普通会话可以选择预览凭据"})
+			c.JSON(http.StatusForbidden, gin.H{"error": "只有项目里的普通会话可以选择演示环境凭据"})
 			return
 		}
 		if use, _ := h.projectCredentialAccess(c.Request, session.ProjectID, user.ID); !use {
@@ -259,8 +259,8 @@ func (h *assistantHandlers) sessionPreviewCredentialNote(c *gin.Context, session
 		return ""
 	}
 	if !found || meta.Disabled {
-		return language.Text("\n本对话选定的预览凭据已不可用，发布预览会失败；如需凭据，请用户在「预览」面板重新选择。\n",
-			"\nThe preview credential chosen for this conversation is unavailable, so publishing a preview fails; ask the user to choose another in the Preview panel if one is needed.\n")
+		return language.Text("\n本对话选定的演示环境凭据已不可用，部署演示环境会失败；如需凭据，请用户在「演示」面板重新选择。\n",
+			"\nThe demo environment credential chosen for this conversation is unavailable, so deploying a demo environment fails; ask the user to choose another in the 演示 (Demo) panel if one is needed.\n")
 	}
 	names := meta.Variables
 	more := ""
@@ -269,7 +269,7 @@ func (h *assistantHandlers) sessionPreviewCredentialNote(c *gin.Context, session
 		names = names[:previewCredentialNoteVariables]
 	}
 	return language.Text(
-		fmt.Sprintf("\n预览凭据：发布预览时注入项目凭据「%s」，变量 %s%s。它们只进入预览容器的环境并可在 compose 中用 ${VAR} 插值，不在工作区进程环境里；不要把值写进仓库、日志或页面。\n", meta.Name, strings.Join(names, "、"), more),
-		fmt.Sprintf("\nPreview credential: publishing a preview injects the project credential %q with variables %s%s. They reach only the preview containers' environment and ${VAR} interpolation in the compose file, not the workspace processes; never write the values into the repository, logs or pages.\n", meta.Name, strings.Join(names, ", "), more),
+		fmt.Sprintf("\n演示环境凭据：部署演示环境时注入项目凭据「%s」，变量 %s%s。它们只进入演示环境的容器的环境并可在 compose 中用 ${VAR} 插值，不在工作区进程环境里；不要把值写进仓库、日志或页面。\n", meta.Name, strings.Join(names, "、"), more),
+		fmt.Sprintf("\nDemo environment credential: deploying a demo environment injects the project credential %q with variables %s%s. They reach only the demo environment containers' environment and ${VAR} interpolation in the compose file, not the workspace processes; never write the values into the repository, logs or pages.\n", meta.Name, strings.Join(names, ", "), more),
 	)
 }

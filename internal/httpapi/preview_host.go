@@ -107,7 +107,7 @@ func composePreviewTicketConfig(store *repo.Store, cfg engine.ComposePreviewConf
 		cfg.Secret = cfg.PreviousSecret
 		return cfg, ""
 	}
-	return cfg, "预览主机正在同步新密钥，请约 1 分钟后再试"
+	return cfg, "演示主机正在同步新密钥，请约 1 分钟后再试"
 }
 
 // get returns the preview host without its secret.
@@ -128,7 +128,7 @@ func (h *previewHostHandlers) manageable(c *gin.Context) bool {
 		return false
 	}
 	if h.engine.ComposePreview().Source == engine.ComposePreviewSourceEnv {
-		c.JSON(http.StatusConflict, gin.H{"error": "预览主机已由环境变量 AGENTFLOW_COMPOSE_PREVIEW_* 配置，页面设置不生效；请先在控制面移除这些变量并重启"})
+		c.JSON(http.StatusConflict, gin.H{"error": "演示主机已由环境变量 AGENTFLOW_COMPOSE_PREVIEW_* 配置，页面设置不生效；请先在控制面移除这些变量并重启"})
 		return false
 	}
 	return true
@@ -173,7 +173,7 @@ func (h *previewHostHandlers) set(c *gin.Context) {
 		return
 	}
 	if runner.PreviewHost != nil && runner.PreviewHost.SecretSource == domain.PreviewSecretExplicit {
-		c.JSON(http.StatusConflict, gin.H{"error": "这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不会使用平台生成的密钥：请删除该变量并重启 runner 后再设为预览主机，或改用控制面的 AGENTFLOW_COMPOSE_PREVIEW_* 配置"})
+		c.JSON(http.StatusConflict, gin.H{"error": "这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不会使用平台生成的密钥：请删除该变量并重启 runner 后再设为演示主机，或改用控制面的 AGENTFLOW_COMPOSE_PREVIEW_* 配置"})
 		return
 	}
 	baseURL := strings.TrimSpace(input.BaseURL)
@@ -185,7 +185,7 @@ func (h *previewHostHandlers) set(c *gin.Context) {
 		}
 	}
 	if baseURL == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "这台机器还没有上报预览主机信息（是否以 --preview-host 接入？），请填写访问地址模板，例如 http://{id}.192-0-2-10.sslip.io:8088"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "这台机器还没有上报演示主机信息（是否以 --preview-host 接入？），请填写访问地址模板，例如 http://{id}.192-0-2-10.sslip.io:8088"})
 		return
 	}
 	secret, err := newPreviewHostSecret()
@@ -305,7 +305,7 @@ func (h *previewHostHandlers) setEgress(c *gin.Context) {
 
 func (h *previewHostHandlers) writeError(c *gin.Context, err error) {
 	if errors.Is(err, repo.ErrPreviewHostChanged) {
-		c.JSON(http.StatusConflict, gin.H{"error": "这台机器不是当前预览主机，或预览主机刚被修改，请刷新后重试"})
+		c.JSON(http.StatusConflict, gin.H{"error": "这台机器不是当前演示主机，或演示主机刚被修改，请刷新后重试"})
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

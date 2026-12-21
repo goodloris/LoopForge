@@ -442,7 +442,7 @@ export default function ArtifactPanel({
         id="conversation-artifacts"
         role={layout.compact ? "dialog" : "complementary"}
         aria-modal={layout.compact && open ? "true" : undefined}
-        aria-label={view === "changes" ? "会话改动" : browsing ? "Agent 浏览器" : coding ? "工作区 IDE" : previewing ? "预览环境" : "会话产物"}
+        aria-label={view === "changes" ? "会话改动" : browsing ? "Agent 浏览器" : coding ? "工作区 IDE" : previewing ? "演示环境" : "会话产物"}
         aria-hidden={!open || undefined}
         inert={!open}
         data-compact={layout.compact || undefined}
@@ -522,10 +522,10 @@ export default function ArtifactPanel({
               className={previewing ? "is-active" : ""}
               onClick={() => onViewChange("preview")}
               disabled={!chat.session?.id}
-              title="发布并查看本次会话的 Compose 预览环境"
+              title="部署并查看本次对话的演示环境"
             >
               <HarnessIcon name="globe" size={14} />
-              <span>预览</span>
+              <span>演示</span>
             </button>
           </div>
           <div className="artifact-panel-actions">

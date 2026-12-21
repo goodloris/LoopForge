@@ -20,10 +20,10 @@ func IsPreviewDeployNode(id string) bool { return id == PreviewDeployNodeID }
 func PreviewDeployNode(position Position) WorkflowNode {
 	return WorkflowNode{
 		ID:             PreviewDeployNodeID,
-		Name:           "部署预览环境",
+		Name:           "部署演示环境",
 		Type:           "script",
 		ScriptLanguage: "shell",
-		Script:         "# 平台步骤：部署 Compose 预览环境（由平台执行，不运行此脚本）",
+		Script:         "# 平台步骤：部署演示环境（由平台执行，不运行此脚本）",
 		ExecutionScope: ExecutionScopeRun,
 		OnFailure:      "fail",
 		MaxAttempts:    1,

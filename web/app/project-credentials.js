@@ -324,8 +324,8 @@ function editProjectCredential(host, projectID, item, onClose) {
             <span>密钥加密存储且保存后不再回显，命令输出与对话流会自动脱敏为 <code>[redacted]</code></span>
           </li>
           <li>
-            <b>注入预览环境</b>
-            <span>在对话「预览」面板选中后，变量会写成 env 文件注入 Compose 预览的容器，并可在 compose 中用 <code>\${VAR}</code> 插值。「环境变量文件」类型不限变量个数，也可使用沙箱保留名；含保留名时不能再绑定到沙箱。<code>PATH</code>、<code>HOME</code> 可以保存，但不会注入预览容器。</span>
+            <b>注入演示环境</b>
+            <span>在对话「演示」面板选中后，变量会写成 env 文件注入演示环境的容器，并可在 compose 中用 <code>\${VAR}</code> 插值。「环境变量文件」类型不限变量个数，也可使用沙箱保留名；含保留名时不能再绑定到沙箱。<code>PATH</code>、<code>HOME</code> 可以保存，但不会注入演示环境的容器。</span>
           </li>
           <li>
             <b>变量名规范</b>

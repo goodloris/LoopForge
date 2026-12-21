@@ -569,7 +569,7 @@ function renderRunnersView(){
       <div class="runner-card-head">
         <span class="runner-machine-icon" aria-hidden="true">${huiIcon('monitor')}</span>
         <div class="runner-card-title">
-          <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-data>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${previewHost?`<span class="runner-tag preview">${lfT('预览主机','Preview host')}</span>`:''}${r.foreign?`<span class="runner-tag">${lfT('他人绑定','Bound by another user')}</span>`:shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}</div>
+          <div class="runner-card-name"><span class="runner-card-name-line"><b title="${name}" data-i18n-data>${name}</b>${rename}</span>${isProjectDefault?`<span class="runner-tag default">${lfT('此项目默认','Project default')}</span>`:isPersonalDefault?`<span class="runner-tag default">${lfT('个人默认','Personal default')}</span>`:''}${previewHost?`<span class="runner-tag preview">${lfT('演示主机','Demo host')}</span>`:''}${r.foreign?`<span class="runner-tag">${lfT('他人绑定','Bound by another user')}</span>`:shared?`<span class="runner-tag">${lfT('项目共享','Shared with project')}</span>`:''}</div>
           <small>${escapeHTML(osLabel)} · ${escapeHTML(r.arch||'?')} · Runner ${escapeHTML(r.runnerVersion||lfT('未知','unknown'))}</small>
           ${runnerLoadHTML(r)}
         </div>
@@ -778,9 +778,9 @@ function runnerDefaultBlocker(r){
   if(min&&!runnerVersionAtLeast(r.runnerVersion,min))return lfT(`执行机器版本 ${r.runnerVersion||'未知'} 过低，需升级至 ${min} 及以上`,`Runner version ${r.runnerVersion||'unknown'} is too old; upgrade to ${min} or later`);
   return '';
 }
-// ---------- Compose 预览主机（平台管理员） ----------
+// ---------- Compose 演示主机（平台管理员） ----------
 // 接入命令加 --preview-host：runner 自动拉起边缘 Caddy 并上报 hostIp/edgePort，
-// 管理员在卡片上「设为预览主机」后它经自己的会话取到密钥。
+// 管理员在卡片上「设为演示主机」后它经自己的会话取到密钥。
 function runnerApplyPreviewHostFlag(){
   const on=!!$('#bindPreviewHost')?.checked,flag=$('#bindPreviewHostFlag');
   if(flag)flag.hidden=!on;
@@ -788,9 +788,9 @@ function runnerApplyPreviewHostFlag(){
 // Mirrors domain.Runner.PreviewHostBlocker and the env-override check of PUT /api/runners/{id}/preview-host.
 function runnerPreviewHostBlocker(r){
   const host=state.previewHost||{};
-  if(host.source==='env')return '预览主机已由控制面环境变量 AGENTFLOW_COMPOSE_PREVIEW_* 配置';
+  if(host.source==='env')return '演示主机已由控制面环境变量 AGENTFLOW_COMPOSE_PREVIEW_* 配置';
   const min=host.minRunnerVersion||'';
-  if(min&&!runnerVersionAtLeast(r.runnerVersion,min))return `执行机器版本 ${r.runnerVersion||'未知'} 过低，需升级至 ${min} 及以上才能设为预览主机`;
+  if(min&&!runnerVersionAtLeast(r.runnerVersion,min))return `执行机器版本 ${r.runnerVersion||'未知'} 过低，需升级至 ${min} 及以上才能设为演示主机`;
   return '';
 }
 // Mirrors domain.DefaultPreviewBaseURL: sslip.io needs the dashed IP.
@@ -802,10 +802,10 @@ function runnerPreviewDefaultBaseURL(report){
 }
 function runnerPreviewEdgeLabel(report){
   if(!report)return '未以 --preview-host 接入';
-  const verify=report.verify==='listening'?'校验已启用':report.verify==='waiting'?'校验等待设为预览主机':'校验未启动';
+  const verify=report.verify==='listening'?'校验已启用':report.verify==='waiting'?'校验等待设为演示主机':'校验未启动';
   return `${report.caddyRunning?'Caddy 运行中':'Caddy 未运行'} · ${verify}`;
 }
-// The global「预览环境」section under the machine list: every live
+// The global「演示环境」section under the machine list: every live
 // environment the caller may read (all of them for platform admins). Shown
 // once a preview host is chosen or any environment is listed.
 function renderPreviewEnvSection(){
@@ -841,19 +841,19 @@ function runnerPreviewHostHTML(r){
   const unsynced=runnerPreviewSecretUnsynced(r,host);
   const healthy=report?.caddyRunning&&report?.verify==='listening'&&!unsynced;
   const notes=[];
-  if(r.status!=='online')notes.push(isHost?'机器离线：部署预览环境会失败，请启动这台机器':'机器离线：可以先设为预览主机，部署前需启动它');
-  if(report?.secretSource==='explicit')notes.push(isHost?'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，平台密钥不会生效':'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不能设为预览主机');
-  else if(unsynced)notes.push('密钥未同步：机器会在下一次心跳取到新密钥，期间打开预览会失败');
+  if(r.status!=='online')notes.push(isHost?'机器离线：部署演示环境会失败，请启动这台机器':'机器离线：可以先设为演示主机，部署前需启动它');
+  if(report?.secretSource==='explicit')notes.push(isHost?'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，平台密钥不会生效':'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不能设为演示主机');
+  else if(unsynced)notes.push('密钥未同步：机器会在下一次心跳取到新密钥，期间打开演示环境会失败');
   if(report?.error&&manage)notes.push(report.error);
-  if(isHost&&host.public&&!host.publicActive&&r.status==='online')notes.push('公开访问：机器会在下一次心跳生效，此前预览仍需从平台打开');
+  if(isHost&&host.public&&!host.publicActive&&r.status==='online')notes.push('公开访问：机器会在下一次心跳生效，此前演示环境仍需从平台打开');
   const url=isHost&&manage
-    ?`<input class="runner-preview-url" type="text" value="${escapeHTML(base)}" data-preview-base-url="${id}" aria-label="预览访问地址模板" title="{id} 会替换为预览环境 ID；修改后回车保存" spellcheck="false">`
-    :`<code class="runner-preview-url" title="预览访问地址模板">${escapeHTML(base||'—')}</code>`;
+    ?`<input class="runner-preview-url" type="text" value="${escapeHTML(base)}" data-preview-base-url="${id}" aria-label="演示环境访问地址模板" title="{id} 会替换为演示环境 ID；修改后回车保存" spellcheck="false">`
+    :`<code class="runner-preview-url" title="演示环境访问地址模板">${escapeHTML(base||'—')}</code>`;
   const actions=!manage?(isHost?runnerPreviewEnvsJumpHTML():''):isHost
-    ?`${runnerPreviewEnvsJumpHTML()}<button class="button ghost small runner-text-button" type="button" data-preview-rotate="${id}">轮换密钥</button><button class="button ghost small runner-text-button" type="button" data-preview-clear="${id}">取消预览主机</button>`
-    :`<button class="button hui-btn-soft small" type="button" ${blocker||report?.secretSource==='explicit'?`disabled title="${escapeHTML(blocker||'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不能设为预览主机')}"`:''} data-preview-set="${id}">设为预览主机</button>`;
+    ?`${runnerPreviewEnvsJumpHTML()}<button class="button ghost small runner-text-button" type="button" data-preview-rotate="${id}">轮换密钥</button><button class="button ghost small runner-text-button" type="button" data-preview-clear="${id}">取消演示主机</button>`
+    :`<button class="button hui-btn-soft small" type="button" ${blocker||report?.secretSource==='explicit'?`disabled title="${escapeHTML(blocker||'这台机器配置了 LOOPFORGE_PREVIEW_SECRET，不能设为演示主机')}"`:''} data-preview-set="${id}">设为演示主机</button>`;
   return `<div class="runner-preview-host${isHost?' is-host':''}">
-    <div class="runner-preview-host-head"><b>${isHost?'预览主机':'可作预览主机'}</b><span class="runner-preview-edge${healthy?' ok':''}">${escapeHTML(runnerPreviewEdgeLabel(report))}</span></div>
+    <div class="runner-preview-host-head"><b>${isHost?'演示主机':'可作演示主机'}</b><span class="runner-preview-edge${healthy?' ok':''}">${escapeHTML(runnerPreviewEdgeLabel(report))}</span></div>
     <div class="runner-preview-host-body">${url}${actions}</div>
     ${isHost?runnerPreviewPublicHTML(host,id):''}
     ${isHost?runnerPreviewEgressHTML(host,id):''}
@@ -863,34 +863,34 @@ function runnerPreviewHostHTML(r){
 // "N 个环境" on the current host's card scrolls to the global list.
 function runnerPreviewEnvsJumpHTML(){
   const n=(state.previewEnvOverview?.items||[]).length;
-  return `<button class="button ghost small runner-text-button" type="button" data-preview-envs-jump>${escapeHTML(lfT(`${n} 个预览环境`,`${n} preview ${n===1?'environment':'environments'}`))}</button>`;
+  return `<button class="button ghost small runner-text-button" type="button" data-preview-envs-jump>${escapeHTML(lfT(`${n} 个演示环境`,`${n} demo ${n===1?'environment':'environments'}`))}</button>`;
 }
 // The public access switch of the current host: a checkbox for admins who may
 // change it, a plain line for everyone else.
 function runnerPreviewPublicHTML(host,id){
-  const hint=host.public?'任何拿到预览链接的人都能直接打开，不经平台登录':'预览只能从平台的「打开预览」进入（一次性票据）';
+  const hint=host.public?'任何拿到演示环境链接的人都能直接打开，不经平台登录':'演示环境只能从平台的「打开演示环境」进入（一次性票据）';
   if(!host.canManage)return `<p class="runner-preview-note">${escapeHTML(host.public?'公开访问已开启：'+hint:'公开访问已关闭：'+hint)}</p>`;
   return `<label class="runner-preview-switch" title="${escapeHTML(hint)}"><input type="checkbox" data-preview-public="${id}" ${host.public?'checked':''}> 公开访问 <span class="muted">${escapeHTML(hint)}</span></label>`;
 }
 async function setPreviewHostPublic(runnerId,input){
   const on=!!input.checked;
-  if(on&&!await afConfirm({title:'开启公开访问',message:'开启后，任何能访问预览主机端口并拿到预览链接的人都能直接打开预览环境，不再需要平台登录。链接会出现在节点输出、对话和需求记录里。应用自身的登录（预览管理员账号）不受影响。',confirmText:'开启公开访问'})){input.checked=false;return;}
+  if(on&&!await afConfirm({title:'开启公开访问',message:'开启后，任何能访问演示主机端口并拿到演示环境链接的人都能直接打开演示环境，不再需要平台登录。链接会出现在节点输出、对话和需求记录里。应用自身的登录（演示环境管理员账号）不受影响。',confirmText:'开启公开访问'})){input.checked=false;return;}
   try{
     state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/public`,{method:'PUT',body:JSON.stringify({public:on})});
-    toast(on?'已开启公开访问，机器会在下一次心跳生效':'已关闭公开访问，新打开的预览需经平台票据','ok');renderRunnersView();
+    toast(on?'已开启公开访问，机器会在下一次心跳生效':'已关闭公开访问，新打开的演示环境需经平台票据','ok');renderRunnersView();
   }catch(err){input.checked=!on;toast(err.message);refreshRunners(true)}
 }
 // The egress (outbound network) switch of the current host: a checkbox for
 // admins, a plain line for everyone else. Unlike public access it only takes
 // effect on the next deploy, so the copy says so.
 function runnerPreviewEgressHTML(host,id){
-  const hint=host.egress?'预览环境可访问外网（降低隔离），下次部署生效':'预览环境运行期无出站（默认隔离）';
+  const hint=host.egress?'演示环境可访问外网（降低隔离），下次部署生效':'演示环境运行期无出站（默认隔离）';
   if(!host.canManage)return `<p class="runner-preview-note">${escapeHTML(host.egress?'出站访问已开启：'+hint:'出站访问已关闭：'+hint)}</p>`;
   return `<label class="runner-preview-switch" title="${escapeHTML(hint)}"><input type="checkbox" data-preview-egress="${id}" ${host.egress?'checked':''}> 允许出站 <span class="muted">${escapeHTML(hint)}</span></label>`;
 }
 async function setPreviewHostEgress(runnerId,input){
   const on=!!input.checked;
-  if(on&&!await afConfirm({title:'开启出站访问',message:'开启后，之后部署的预览环境不再是隔离网络，容器可以访问外网和宿主机网关。这会降低预览环境的隔离性，仅建议在可信团队、确有外部依赖时开启。开关在下一次部署时生效，已运行的环境需重新部署。',confirmText:'开启出站访问'})){input.checked=false;return;}
+  if(on&&!await afConfirm({title:'开启出站访问',message:'开启后，之后部署的演示环境不再是隔离网络，容器可以访问外网和宿主机网关。这会降低演示环境的隔离性，仅建议在可信团队、确有外部依赖时开启。开关在下一次部署时生效，已运行的环境需重新部署。',confirmText:'开启出站访问'})){input.checked=false;return;}
   try{
     state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/egress`,{method:'PUT',body:JSON.stringify({egress:on})});
     toast(on?'已开启出站访问，下次部署生效':'已关闭出站访问，下次部署恢复隔离','ok');renderRunnersView();
@@ -904,21 +904,21 @@ function runnerPreviewSecretUnsynced(r,host){
 }
 function runnerPreviewHostStatusText(host){
   if(!host)return '';
-  if(host.source==='env')return `预览主机：${host.runnerId||'未知'}（控制面环境变量配置）`;
-  if(!host.runnerId)return host.canManage?'未设置预览主机：勾选「作为预览主机」接入一台 Linux 机器后，在它的卡片上点「设为预览主机」':'';
-  return `预览主机：${host.runner?.name||host.runnerId} · ${host.baseUrl||''}`;
+  if(host.source==='env')return `演示主机：${host.runnerId||'未知'}（控制面环境变量配置）`;
+  if(!host.runnerId)return host.canManage?'未设置演示主机：勾选「作为演示主机」接入一台 Linux 机器后，在它的卡片上点「设为演示主机」':'';
+  return `演示主机：${host.runner?.name||host.runnerId} · ${host.baseUrl||''}`;
 }
 async function setPreviewHost(runnerId,baseUrl){
   try{
     state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host`,{method:'PUT',body:JSON.stringify(baseUrl?{baseUrl}:{})});
-    toast(baseUrl?'访问地址已保存':'已设为预览主机，机器会在 30 秒内取到密钥','ok');renderRunnersView();
+    toast(baseUrl?'访问地址已保存':'已设为演示主机，机器会在 30 秒内取到密钥','ok');renderRunnersView();
   }catch(err){toast(err.message);refreshRunners(true)}
 }
 async function clearPreviewHost(runnerId){
-  if(!await afConfirm({title:'取消预览主机',message:'取消后 LOOP 的「部署预览环境」节点会失败。已部署的预览环境留在这台机器上，重新设置预览主机后按规则自动清理。',confirmText:'取消预览主机',isDanger:true}))return;
+  if(!await afConfirm({title:'取消演示主机',message:'取消后 LOOP 的「部署演示环境」节点会失败。已部署的演示环境留在这台机器上，重新设置演示主机后按规则自动清理。',confirmText:'取消演示主机',isDanger:true}))return;
   try{
     state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host`,{method:'DELETE'});
-    toast('已取消预览主机','ok');renderRunnersView();
+    toast('已取消演示主机','ok');renderRunnersView();
   }catch(err){toast(err.message);refreshRunners(true)}
 }
 // The rotate-secret body: the checkbox selects the immediate mode.
@@ -926,7 +926,7 @@ function runnerRotateBody(choice){
   return choice?.checked?{immediate:true}:{};
 }
 async function rotatePreviewHostSecret(runnerId){
-  const choice=await afConfirmWithOption({title:'轮换预览密钥',message:'机器约 1 分钟内换上新密钥，期间预览照常打开。换上后已打开的预览还能访问约 2 分钟，之后需从平台重新打开。',checkboxLabel:'密钥疑似泄露，立即失效：不保留旧密钥，机器换上新密钥后旧的登录立即失效，此前新打开预览会提示稍后再试',confirmText:'轮换密钥'});
+  const choice=await afConfirmWithOption({title:'轮换演示主机密钥',message:'机器约 1 分钟内换上新密钥，期间演示环境照常打开。换上后已打开的演示环境还能访问约 2 分钟，之后需从平台重新打开。',checkboxLabel:'密钥疑似泄露，立即失效：不保留旧密钥，机器换上新密钥后旧的登录立即失效，此前新打开演示环境会提示稍后再试',confirmText:'轮换密钥'});
   if(!choice)return;
   try{
     state.previewHost=await api(`/api/runners/${encodeURIComponent(runnerId)}/preview-host/rotate-secret`,{method:'POST',body:JSON.stringify(runnerRotateBody(choice))});
