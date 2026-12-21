@@ -2,6 +2,30 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased — upstream v0.4.6 sync
+
+This section covers the merge of upstream LoopForge `v0.4.6` (86bcbcd7, the 54 upstream commits after v0.4.5 0c98b64a). The version number is set at release.
+
+**Before you upgrade (from 0.16.0, PostgreSQL or MySQL)**:
+
+- **Back up the database and `.env` yourself** (see [Backing up before an upgrade](docs/deployment.md#backing-up-before-an-upgrade)). The upgrade writes no automatic dump, and rolling back needs one.
+- Drain active work first: pause dispatches and scheduled jobs and let running LOOPs and Runner tasks finish. A step whose Runner lease is lost, or whose Docker cancellation cannot be confirmed, now fails instead of being dispatched again (upstream #2204); check the execution machine before retrying it by hand.
+- **The built-in product LOOP's review now sends work back to 方案设计** (upstream #1898). `./start.sh pull` replays `058_product_delivery_review_rework.sql` (upstream 044) on both databases. It changes the generic template only while its review step is still unedited and 方案设计 still feeds it; edited templates and project copies are left alone. Before, this was a manual migration.
+
+**Upgrading an existing installation (from 0.16.0)**:
+1. `./start.sh pull` as usual. **No manual SQL is needed** on either database. Upstream's four new migrations are additive DDL that startup AutoMigrate also creates. They are renumbered after the fork's 071: 054→**072** `assistant_activity_chunks`, 055→**073** `assistant_preferences.skills_json`/`memory_enabled`/`memory`, 056_issue_attachments→**074** `issue_attachments` and `run_issue_assets`, 056_notification_delivery_mentions→**075** `notification_deliveries.mentions`. Repeatable MySQL scripts are in `migrations/` and PostgreSQL versions in `migrations/postgres/`, for external databases (optional). See [the upgrade checklist](docs/deployment.md#upgrading-to-the-release-that-carries-upstream-v046).
+2. Execution machines: the fork runner now reports **0.18.0** (upstream runner 0.13.8 plus the fork-only 0.14.x and 0.17.1 capabilities). Runners on auto-update install it before their next task and keep their id. Fork 0.17.x runners keep working and are treated as upstream 0.13.5: they do not yet follow a personal machine's task concurrency limit, confirm Docker exits or accept CodeBuddy enterprise-domain keys.
+
+### Changes
+
+- Synchronized upstream LoopForge up to v0.4.6 by merge: requirement breakdown with dependencies that start a LOOP once its prerequisites finish (#1932); approvers by user or role on human gates (#1897); execution machines per role, LOOP step and requirement (#1933); interactive HTML prototype previews in deliverables and requirements (#1730); requirement attachments; Main Bot skills and cross-conversation memory (#1910); paged chat activity traces; CodeBuddy enterprise-domain keys (#1909); WeCom group robot notifications with member mentions (#1927); a personal machine's 最多同时运行 limit also caps its concurrent tasks (#2158); scheduler takeover waits for old Runner tasks and Runner 0.13.8 stops a task's process tree in shared Docker containers (#2204); preserved checkpoints when reclaim fails (#1223); full diffs and an unpushed-code warning on succeeded runs (#1797); shallow clones for new LOOP work branches (#1917); paginated model catalogs (#1873, #1969); project access and catalog protection fixes (#1967).
+- Fork differences in this sync:
+  - The two new chat activity queries get PostgreSQL versions (upstream has MySQL and SQLite only).
+  - 「待我确认」 keeps the fork's project-wide list. A gate with designated approvers is listed first, and counted, only for those approvers; other project members see it read-only.
+  - Kiro CLI role subagents use upstream's role description and instructions. Codex roles use upstream's TOML profiles.
+  - A re-registering machine gets its saved task limit back only when it presents its session proof (fork runner 0.14.1); without it the registration is a new machine with the default limit of 10.
+  - Upstream's new user-facing text that said LoopForge (the Main Bot memory placeholder, the dependency dispatch actor, the role plugin manifest) says Loopool.
+
 ## 0.16.0 — Preview credentials, one stable preview per conversation and Kiro session lease fix
 
 Released: 2026-12-20
@@ -465,7 +489,7 @@ New environment variable `AGENTFLOW_DEFAULT_EXECUTOR`: unset means CodeBuddy and
 - Add CodeBuddy enterprise-domain keys and WeCom group robot notifications with member mentions. Model selectors load paginated catalogs, and unpinned CodeBuddy roles honor the saved model.
 - The external workflow usage reporter now accepts RFC3339 timestamps with variable fractional seconds on Python 3.9 and 3.10.
 
-**Upgrading from v0.4.5.** Drain active work and back up the database and data directory. Check out `v0.4.6`, update saved image overrides and run `./start.sh pull`. See the [upgrade checklist](docs/deployment.md#upgrading-from-v045-to-v046) for Runner updates, additive schema changes and the built-in template update.
+**Upgrading from v0.4.5.** Drain active work and back up the database and data directory. Check out `v0.4.6`, update saved image overrides and run `./start.sh pull`. See the [upgrade checklist](docs/deployment.md#upgrading-to-the-release-that-carries-upstream-v046) for Runner updates, additive schema changes and the built-in template update.
 
 ## 0.4.5 — English interface fixes and child LOOP status
 
