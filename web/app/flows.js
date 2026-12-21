@@ -439,7 +439,7 @@ function addNode(type,opts={}){
   if(type==='preview'||type==='preview-env'){
     const wf=state.workflow,kind=type==='preview-env'?'compose':'static';
     const existing=wf.nodes.find(n=>isPreviewBuildNode(n.id));
-    if(existing&&workflowPreviewKind(wf)===kind){openNodeDrawer(existing.id);return toast('预览节点已存在，可拖拽连线调整它的位置')}
+    if(existing&&workflowPreviewKind(wf)===kind){openNodeDrawer(existing.id);return toast('该步骤已存在，可拖拽连线调整它的位置')}
     flowHistory.record();
     if(existing){
       // The other kind is on the canvas: switch it in place.
@@ -1469,7 +1469,7 @@ function flowDrawerHead(n,kind,label){
   const agent=kind==='agent'?workflowAgent(n.agentId):null;
   const tile=agent?escapeHTML(flowPalette.initial(agent.name)):flowPalette.icon(FLOW_NODE_TYPES[kind].icon,16);
   const title=kind==='preview'?`<h3>${escapeHTML(n.name)}</h3>`:`<input class="fd-dh-name" data-p="name" value="${escapeHTML(n.name)}" maxlength="120" aria-label="步骤名称" spellcheck="false">`;
-  return `<div class="fd-dh"><span class="fd-tile" style="--tint:${flowNodeTint(n)}">${tile}</span><div class="fd-dh-t">${title}<small title="${escapeHTML(n.id)}">${label} · ${escapeHTML(n.id)}</small></div><button type="button" class="fd-icon-btn danger" id="deletePropertyNode" aria-label="删除步骤" data-tip="${kind==='preview'?'移除预览节点':'删除 Del'}">${flowPalette.icon('trash')}</button><button type="button" class="fd-icon-btn" id="closeNodeDrawer" aria-label="关闭" data-tip="关闭 Esc">${flowPalette.icon('x')}</button></div>`;
+  return `<div class="fd-dh"><span class="fd-tile" style="--tint:${flowNodeTint(n)}">${tile}</span><div class="fd-dh-t">${title}<small title="${escapeHTML(n.id)}">${label} · ${escapeHTML(n.id)}</small></div><button type="button" class="fd-icon-btn danger" id="deletePropertyNode" aria-label="删除步骤" data-tip="${kind==='preview'?'移除该步骤':'删除 Del'}">${flowPalette.icon('trash')}</button><button type="button" class="fd-icon-btn" id="closeNodeDrawer" aria-label="关闭" data-tip="关闭 Esc">${flowPalette.icon('x')}</button></div>`;
 }
 function flowFold(id,title,sub,body,defaultOpen){
   const folds=state.flowFolds||(state.flowFolds={});
@@ -1477,7 +1477,7 @@ function flowFold(id,title,sub,body,defaultOpen){
   return `<details class="fd-sec fd-fold" data-fold="${id}" ${open?'open':''}><summary><span class="fd-sec-t">${title}</span>${sub?`<small>${sub}</small>`:''}<span class="fd-chev">${flowPalette.icon('chev',14)}</span></summary><div class="fd-sec-b">${body}</div></details>`;
 }
 function previewKindFieldHTML(kind){
-  return `<div class="fd-field"><label for="previewNodeKind">预览类型</label><select class="select" id="previewNodeKind"><option value="static" ${kind==='static'?'selected':''}>静态站点</option><option value="compose" ${kind==='compose'?'selected':''}>演示环境</option></select></div>`;
+  return `<div class="fd-field"><label for="previewNodeKind">步骤类型</label><select class="select" id="previewNodeKind"><option value="static" ${kind==='static'?'selected':''}>静态站点</option><option value="compose" ${kind==='compose'?'selected':''}>演示环境</option></select></div>`;
 }
 function bindPreviewKindField(n){
   const select=$('#previewNodeKind');
@@ -1501,7 +1501,7 @@ function renderComposePreviewProperties(host,n){
         <div class="fd-field" data-preview-credential-field hidden><label for="previewNodeCredential">演示环境凭据</label><select class="select" id="previewNodeCredential"><option value="">不注入凭据</option></select><small class="prop-hint">选中的项目凭据写成 env 文件注入本次部署的所有仓库，并可在 compose 里用 \${VAR} 插值。只选给演示环境准备的测试凭据：分支里的代码能读到它们。凭据停用或删除后，该步骤会失败。</small></div>
       </div></section>
     </div>
-    <div class="fd-df"><span class="fd-df-hint">从左侧「成功」出口连到下一步；预览节点没有失败出口</span></div>`;
+    <div class="fd-df"><span class="fd-df-hint">从左侧「成功」出口连到下一步；该步骤没有失败出口</span></div>`;
   bindPreviewKindField(n);
   const input=$('#previewNodeComposeFile');
   input.disabled=flowReadOnly();
@@ -1573,7 +1573,7 @@ function renderPreviewBuildProperties(host,n){
         <label class="fd-check"><input type="checkbox" id="previewNodeSpa" ${spa?'checked':''}><span>单页应用回退（找不到路径时返回入口 HTML）</span></label>
       </div></section>
     </div>
-    <div class="fd-df"><span class="fd-df-hint">从左侧「成功」出口连到下一步；预览节点没有失败出口</span></div>`;
+    <div class="fd-df"><span class="fd-df-hint">从左侧「成功」出口连到下一步；该步骤没有失败出口</span></div>`;
   bindPreviewKindField(n);
   const executor=$('#previewNodeExecutor'),sel=$('#previewNodeModel');
   paintExecutorSelect(executor,workflowPreviewExecutor(state.workflow),flowReadOnly());
