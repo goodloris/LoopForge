@@ -85,20 +85,20 @@ func (h *previewEnvHandlers) conversationPreviewCredential(c *gin.Context, s dom
 		return "", 0, ""
 	}
 	if !sessionSupportsProjectCredentials(s) || s.ProjectID == "" {
-		return "", 409, "当前会话不能使用预览凭据，请在预览面板改为「不注入凭据」"
+		return "", 409, "当前会话不能使用演示环境凭据，请在「演示」面板改为「不注入凭据」"
 	}
 	meta, found, err := h.repo.ProjectCredential(c.Request.Context(), s.ProjectID, id)
 	if err != nil {
-		return "", 500, "读取预览凭据失败"
+		return "", 500, "读取演示环境凭据失败"
 	}
 	if !found {
-		return "", 409, "本对话选定的预览凭据已删除，请在预览面板重新选择"
+		return "", 409, "本对话选定的演示环境凭据已删除，请在「演示」面板重新选择"
 	}
 	if meta.Disabled {
-		return "", 409, fmt.Sprintf("本对话选定的预览凭据「%s」已停用，请在预览面板重新选择", meta.Name)
+		return "", 409, fmt.Sprintf("本对话选定的演示环境凭据「%s」已停用，请在「演示」面板重新选择", meta.Name)
 	}
 	if use, _ := h.projectCredentialAccess(c.Request, s.ProjectID, userID); !use {
-		return "", 403, fmt.Sprintf("你无权使用本对话选定的预览凭据「%s」", meta.Name)
+		return "", 403, fmt.Sprintf("你无权使用本对话选定的演示环境凭据「%s」", meta.Name)
 	}
 	return id, 0, ""
 }

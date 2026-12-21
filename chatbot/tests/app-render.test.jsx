@@ -66,6 +66,12 @@ vi.mock("../src/runs.js", async (original) => ({
   ...(await original()),
   useConversationRuns: () => [],
 }));
+// Demo environments the session menu checks before archiving or deleting.
+const demoEnvs = { count: 0 };
+vi.mock("../src/demo-envs.js", async (original) => ({
+  ...(await original()),
+  liveDemoEnvCount: async () => demoEnvs.count,
+}));
 vi.mock("mermaid", () => ({
   default: { initialize: vi.fn(), render: vi.fn(async () => ({ svg: "<svg />" })) },
 }));
@@ -1120,10 +1126,21 @@ describe("App", () => {
     };
     await user.click(within(await openSessionMenu()).getByRole("menuitem", { name: "置顶" }));
     await user.click(within(await openSessionMenu()).getByRole("menuitem", { name: "归档" }));
-    expect(chat.archive).toHaveBeenCalled();
+    await waitFor(() => expect(chat.archive).toHaveBeenCalledWith("s1", true));
     await waitFor(() => expect(screen.queryByRole("menu", { name: "会话操作" })).not.toBeInTheDocument());
+    // With running demo environments, archiving asks first and names them.
+    chat.archive.mockClear();
+    demoEnvs.count = 2;
+    await user.click(within(await openSessionMenu()).getByRole("menuitem", { name: "归档" }));
+    const archiveDialog = await screen.findByRole("dialog", { name: "归档会话" });
+    expect(archiveDialog).toHaveTextContent("销毁本对话正在运行的 2 个演示环境");
+    expect(chat.archive).not.toHaveBeenCalled();
+    await user.click(within(archiveDialog).getByRole("button", { name: "归档并销毁" }));
+    expect(chat.archive).toHaveBeenCalledWith("s1", true);
     await user.click(within(await openSessionMenu()).getByRole("menuitem", { name: "删除" }));
     const deleteDialog = await screen.findByRole("dialog", { name: "删除会话" });
+    expect(deleteDialog).toHaveTextContent("2 个演示环境也会销毁");
+    demoEnvs.count = 0;
     await user.click(within(deleteDialog).getByRole("button", { name: "删除" }));
     expect(chat.remove).toHaveBeenCalled();
     await user.click(await screen.findByLabelText("筛选会话"));

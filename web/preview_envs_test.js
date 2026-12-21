@@ -128,7 +128,7 @@ function load(extra = {}) {
   html = ovCtx.previewEnvOverviewHTML(overview, 'manual');
   assert.match(html, /pe-run/);
   assert.doesNotMatch(html, /pe-chat/);
-  assert.match(ovCtx.previewEnvOverviewHTML({items: []}), /没有运行中的预览环境/);
+  assert.match(ovCtx.previewEnvOverviewHTML({items: []}), /没有运行中的演示环境/);
   assert.match(ovCtx.previewEnvOverviewHTML(overview, 'requirement'), /没有符合这条回收规则的环境/);
   html = ovCtx.previewEnvOverviewHTML({items: [
     {...ready, id: 'pe-gone', source: 'conversation', conversationLive: false, retention: {rule: 'conversation'}},

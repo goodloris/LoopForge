@@ -43,7 +43,7 @@ func TestComposePreviewRedeployAfterHostChangeTearsDownOldHost(t *testing.T) {
 
 	// Old host offline: refused, nothing dispatched, the record keeps it.
 	_, err := e.deployComposePreviews(ctx, run, domain.PreviewDeployNodeID, cfg, newHost, previewHeads(run, withSHA, withoutSHA))
-	if err == nil || !strings.Contains(err.Error(), "旧预览主机 old-host 上的环境") || !strings.Contains(err.Error(), "不在线") {
+	if err == nil || !strings.Contains(err.Error(), "旧演示主机 old-host 上的环境") || !strings.Contains(err.Error(), "不在线") {
 		t.Fatalf("offline old host err = %v", err)
 	}
 	if env, _ := e.repo.PreviewEnvironment(envID); env.RunnerID != oldHost.ID || env.Status != domain.PreviewEnvReady || len(fake.dispatched()) != 0 {
@@ -175,7 +175,7 @@ func TestConversationPreviewMovesFromOldHostInBackground(t *testing.T) {
 		t.Fatalf("offline start = %+v %v", res, err)
 	}
 	failed := waitPreviewStatus(t, e, envID, domain.PreviewEnvFailed)
-	if failed.RunnerID != oldHost.ID || !strings.Contains(failed.LastError, "旧预览主机 old-host 上的环境") || !strings.Contains(failed.LastError, "尚未清理") || len(fake.dispatched()) != 0 {
+	if failed.RunnerID != oldHost.ID || !strings.Contains(failed.LastError, "旧演示主机 old-host 上的环境") || !strings.Contains(failed.LastError, "尚未清理") || len(fake.dispatched()) != 0 {
 		t.Fatalf("offline move = %+v, %d tasks", failed, len(fake.dispatched()))
 	}
 

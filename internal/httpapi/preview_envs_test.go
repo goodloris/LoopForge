@@ -274,6 +274,21 @@ func TestConversationPreviewEnvHandlers(t *testing.T) {
 			t.Fatalf("%s list = %d %s", user, rec.Code, rec.Body.String())
 		}
 	}
+	// Each environment carries its retention rule for the card: with the
+	// default TTL a conversation environment expires; with 0 it stays while
+	// the conversation exists.
+	retentionOf := func() engine.PreviewRetention {
+		var got previewEnvList
+		_ = json.Unmarshal(call("cp-viewer", h.conversationEnvs, http.MethodGet).Body.Bytes(), &got)
+		return got.Retention[env.ID]
+	}
+	if r := retentionOf(); r.Rule != engine.PreviewRetentionConversationTTL || r.ExpiresAt == nil {
+		t.Fatalf("default retention = %+v", r)
+	}
+	eng.SetComposePreviewConversationTTL(0)
+	if r := retentionOf(); r.Rule != engine.PreviewRetentionConversation || r.ExpiresAt != nil {
+		t.Fatalf("zero-TTL retention = %+v", r)
+	}
 
 	// Deploying: not configured, then writers and the creator only.
 	if rec := call("cp-member", h.deployConversation, http.MethodPost); rec.Code != http.StatusServiceUnavailable {

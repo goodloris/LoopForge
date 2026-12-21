@@ -36,7 +36,7 @@ func (e *Engine) claimPreviewEnvironmentDeploy(ctx context.Context, env domain.P
 func (e *Engine) movePreviewEnvironment(ctx context.Context, want domain.PreviewEnvironment, nonce string) (domain.PreviewEnvironment, error) {
 	moved, claimed, err := e.claimPreviewEnvironmentDeploy(ctx, want, nonce)
 	if err == nil && !claimed {
-		err = fmt.Errorf("预览环境 %s 正在部署或销毁，完成后再发布", want.ID)
+		err = fmt.Errorf("演示环境 %s 正在部署或销毁，完成后再部署", want.ID)
 	}
 	if err != nil {
 		if current, ok := e.repo.PreviewEnvironment(want.ID); ok && current.RunnerID != want.RunnerID {
@@ -56,7 +56,7 @@ func (e *Engine) movePreviewEnvironment(ctx context.Context, want domain.Preview
 // for it, refusing when that runner cannot take the task.
 func (e *Engine) teardownOnPreviousHost(ctx context.Context, env domain.PreviewEnvironment) error {
 	notCleaned := func(reason string) error {
-		return fmt.Errorf("旧预览主机 %s 上的环境 %s 尚未清理：%s", env.RunnerID, env.ID, reason)
+		return fmt.Errorf("旧演示主机 %s 上的环境 %s 尚未清理：%s", env.RunnerID, env.ID, reason)
 	}
 	runner, ok := e.repo.Runner(env.RunnerID)
 	switch {

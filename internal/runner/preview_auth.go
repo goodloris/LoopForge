@@ -207,7 +207,7 @@ func (d *Daemon) startPreviewAuth(ctx context.Context) error {
 		}
 	}()
 	if waiting {
-		log.Printf("preview verify listener on %s, waiting for a platform administrator to choose this runner as the preview host (执行机器 → 设为预览主机)", listener.Addr())
+		log.Printf("preview verify listener on %s, waiting for a platform administrator to choose this runner as the preview host (执行机器 → 设为演示主机)", listener.Addr())
 	} else {
 		log.Printf("preview verify listener on %s", listener.Addr())
 	}

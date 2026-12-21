@@ -49,7 +49,7 @@ func TestEnvFileCredentialInput(t *testing.T) {
 		t.Fatalf("40 variables refused: %v", err)
 	}
 	bad, _ := ProjectCredentialInput{Name: "bad", Kind: ProjectCredentialEnvFile, Dotenv: "PREVIEW_ADMIN_PASSWORD=x"}.WithDotenv()
-	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "预览环境保留") {
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "演示环境保留") {
 		t.Fatalf("platform variable err = %v", err)
 	}
 	if _, err := (ProjectCredentialInput{Name: "t", Kind: ProjectCredentialToken, Dotenv: "A=1"}).WithDotenv(); err == nil {
