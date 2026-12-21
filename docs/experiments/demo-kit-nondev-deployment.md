@@ -118,7 +118,7 @@
 | R-C | 中 | 进门引导仍让用户去 fork `KevinZhang19870314/demo-kit` 并新建项目加仓库，但当前项目**已配好仓库**。角色 prompt 通用、未感知项目已就绪，会让已就绪用户重做一次性设置。 | 脚手架角色 prompt | 助手先自检"仓库/凭据是否已就绪"，就绪则跳过 fork/建项目指引 |
 | R-B | 低 | Quick setup 对任何仓库默认 Backend delivery LOOP；demo-kit 前端全栈用前端交付更贴切。 | LoopForge 默认 | 按仓库特征推荐 LOOP |
 | R-D | 低 | @ 角色选择器把本项目 7 个默认角色 + ~20 个跨项目 Agenzo 内部角色都列出，「应用搭建助手」被埋在中间，非研发不易找。 | LoopForge UX | @ 面板优先/置顶本项目与脚手架推荐角色，弱化跨项目噪音 |
-| R-F | 低 | 助手在"配置注入"话术里让用户建**「Custom」类型**凭据；而与 compose preview 配套、Preview 面板可选的是**「环境变量文件」**类型。类型名不一致，非研发可能建错类型导致预览选不到。 | 脚手架话术 / LoopForge 命名 | 助手话术直接指明「环境变量文件」类型，或两类型都能被 Preview 面板选中并提示 |
+| R-F | 低 | 助手在"配置注入"话术里让用户建**「Custom」类型**凭据；而与 compose preview 配套、Preview 面板可选的是**「环境变量文件」**类型。类型名不一致，非研发可能建错类型导致预览选不到。 | **助手角色 prompt（应用搭建助手 / demo-web-assistant）话术**——非脚手架、非平台命名 | 更新该角色的 prompt，配置注入一步直接指明「环境变量文件」类型 |
 
 ### 可用性度量（阶段 0–2）
 - 全程零研发介入完成阶段 0/1/2；唯一的"人工干预"是我作为受试者**主动拒绝**推 main（R-E），这恰恰暴露高危默认行为——真实非研发不会拒绝。
@@ -135,6 +135,7 @@
      {"id":"payment","mode":"real","missing":[]}]}
   ```
   即注入的 `STRIPE_SECRET_KEY` 把 `payment` 从 `mock` 切成 **`real`**；未配的 `ai` 仍为 `mock`——按变量逐个生效的机制被正向+反向同时证实。
+- **脚手架与 compose 的适配（唯一要确认的点）已验证兼容**：平台把 env-file 凭据以 `env_file` 自动挂进 compose 的 `web` 服务，compose.yaml **无需**为每个变量写 `${VAR}` 或 `environment:` 条目；且 compose.yaml **没有**用 `environment:` 硬编码同名 `STRIPE_SECRET_KEY`（否则会遮蔽注入值）。注入值成功抵达 `web` 进程并被应用读到（payment→real）即是适配兼容的硬证据。脚手架侧结论：**无需改造**，仅需保证"声明的注入变量名"与"compose 服务/应用读取"一致、且不被 compose 的 `environment:` 遮蔽。
 
 | # | 严重度 | 症状（实跑证实） | 根因归属 | 建议修复 |
 | --- | --- | --- | --- | --- |
