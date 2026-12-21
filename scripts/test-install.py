@@ -44,6 +44,7 @@ class InstallerTests(unittest.TestCase):
             '038_generic_sop_host_credentials.sql',
             '050_native_sandbox_inline_assets.sql',
             '057_loop_terminology.sql',
+            '058_product_delivery_review_rework.sql',
             '068_loopool_verify_gate.sql',
         ):
             (self.root / 'migrations' / name).write_text((ROOT / 'migrations' / name).read_text())
@@ -51,7 +52,7 @@ class InstallerTests(unittest.TestCase):
         shutil.copyfile(ROOT / 'migrations' / artifact_migration, self.root / 'migrations' / artifact_migration)
         (self.root / 'migrations/seed/001_test.sql').write_text('INSERT IGNORE INTO agents (id) VALUES (1);\n')
         shutil.copyfile(ROOT / 'migrations/postgres/001_baseline_extensions.sql', self.root / 'migrations/postgres/001_baseline_extensions.sql')
-        for name in ('038_generic_sop_host_credentials.sql', '050_native_sandbox_inline_assets.sql', '057_loop_terminology.sql', '068_loopool_verify_gate.sql'):
+        for name in ('038_generic_sop_host_credentials.sql', '050_native_sandbox_inline_assets.sql', '057_loop_terminology.sql', '058_product_delivery_review_rework.sql', '068_loopool_verify_gate.sql'):
             shutil.copyfile(ROOT / 'migrations/postgres' / name, self.root / 'migrations/postgres' / name)
         (self.root / 'migrations/postgres/seed/001_test.sql').write_text('INSERT INTO agents (id) VALUES (1) ON CONFLICT DO NOTHING;\n')
         (self.root / 'mock').mkdir()
@@ -875,6 +876,9 @@ esac
         self.assertIn('git credential fill', sql)
         self.assertLess(sql.index('JSON_ARRAY_APPEND'), sql.index('SET @new_mr_auth'))
         self.assertLess(sql.index('SET @new_mr_auth'), sql.index('-- Align shipped template names'))
+        # An upgraded catalog also gets the product review's rework target;
+        # the INSERT IGNORE seed cannot change the existing template row.
+        self.assertLess(sql.index('-- Align shipped template names'), sql.index("'$.Workflow.nodes[2].rejectTo', 'design'"))
         # Recreated containers come first; the old volume then gets the columns.
         self.assertLess(log.index('up -d --no-build --wait'), log.index('exec -T mysql'))
 

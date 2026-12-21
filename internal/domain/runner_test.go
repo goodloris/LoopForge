@@ -119,6 +119,23 @@ func TestAgentCLIRuntimeAuthModeIsPersonal(t *testing.T) {
 	}
 }
 
+func TestRunnerCodeBuddyEndpointCompatibility(t *testing.T) {
+	const endpoint = "https://enterprise.example.test"
+	old := Runner{RunnerVersion: RunnerVersionReworkArtifacts}
+	current := Runner{RunnerVersion: RunnerVersionCodeBuddyEnterprise}
+	if err := old.CheckCodeBuddyEndpoint("internal", endpoint); err != nil {
+		t.Fatalf("previous runner should continue to support generic gateways: %v", err)
+	}
+	for _, edition := range []string{CodeBuddyCloudHosted, CodeBuddySelfHosted} {
+		if err := old.CheckCodeBuddyEndpoint(edition, endpoint); err == nil {
+			t.Fatalf("allowed enterprise %s on the previous runner", edition)
+		}
+		if err := current.CheckCodeBuddyEndpoint(edition, endpoint); err != nil {
+			t.Fatalf("rejected enterprise %s on the current runner: %v", edition, err)
+		}
+	}
+}
+
 func TestRunnerSupportsWorkBranchSync(t *testing.T) {
 	for version, want := range map[string]bool{
 		"": false, "dev": false, "0.1.0": false, "0.1.9": false,
@@ -256,7 +273,7 @@ func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", version, got, v043)
 		}
 	}
-	for _, version := range []string{RunnerVersionUpstreamMainSync, RunnerVersionUpstreamV045Sync} {
+	for _, version := range []string{RunnerVersionUpstreamMainSync, RunnerVersionUpstreamV045Sync, RunnerVersionUpstreamV046Sync} {
 		if got := check(version); got != all {
 			t.Errorf("%s: got %+v, want every capability", version, got)
 		}
@@ -275,8 +292,22 @@ func TestPreSyncForkRunnersLackUpstreamCapabilities(t *testing.T) {
 	if got := check("0.13.2"); got.feishu || got.compose || !got.privileged {
 		t.Errorf("upstream 0.13.2: got %+v", got)
 	}
-	if !versionAtLeast(RunnerVersionUpstreamV045Sync, RunnerVersionComposePreview) || !versionAtLeast(RunnerVersionUpstreamV045Sync, RunnerVersionReworkArtifacts) {
-		t.Fatal("the synced runner version must stay above every capability threshold")
+	// 0.17.x carries upstream v0.4.5 (through 0.13.5), not v0.4.6's
+	// CodeBuddy enterprise, run-limit concurrency or Docker exit runners.
+	for _, upstream := range []string{RunnerVersionCodeBuddyEnterprise, RunnerVersionRunLimitConcurrency, RunnerVersionDockerExit} {
+		for _, version := range []string{RunnerVersionUpstreamV045Sync, RunnerVersionPreviewCredentials, "0.17.9"} {
+			if versionAtLeast(version, upstream) {
+				t.Errorf("%s must not claim upstream %s", version, upstream)
+			}
+		}
+		if !versionAtLeast(RunnerVersionUpstreamV046Sync, upstream) || !versionAtLeast(upstream, upstream) {
+			t.Errorf("the v0.4.6 sync runner and upstream itself must include %s", upstream)
+		}
+	}
+	for _, threshold := range []string{RunnerVersionComposePreview, RunnerVersionPreviewCredentials, RunnerVersionReworkArtifacts, RunnerVersionDockerExit} {
+		if !versionAtLeast(RunnerVersionUpstreamV046Sync, threshold) {
+			t.Fatalf("the synced runner version must stay above every capability threshold (%s)", threshold)
+		}
 	}
 }
 

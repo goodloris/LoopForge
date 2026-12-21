@@ -202,7 +202,7 @@ func (r Runner) SupportsCodeBuddyBaseURL() bool {
 // capabilities added after that line. versionAtLeast therefore compares a fork
 // runner older than the current sync as its upstream base against any
 // threshold below 0.14.0 (forkRunnerUpstreamBase). The current fork runner is
-// RunnerVersionUpstreamV045Sync.
+// RunnerVersionUpstreamV046Sync.
 
 // RunnerVersionUpstreamSync is the fork runner that carries upstream v0.4.3's
 // runner (0.12.0–0.13.2 capabilities) on top of the fork-only 0.14.x ones.
@@ -224,6 +224,11 @@ const RunnerVersionUpstreamV045Sync = "0.17.0"
 // RunnerVersionUpstreamV045Sync.
 const RunnerVersionPreviewCredentials = "0.17.1"
 
+// RunnerVersionUpstreamV046Sync is the fork runner that carries upstream
+// v0.4.6's runner (through RunnerVersionDockerExit, 0.13.8) on top of the
+// fork-only 0.14.x and 0.17.1 ones.
+const RunnerVersionUpstreamV046Sync = "0.18.0"
+
 // PreviewCredentialsUnsupportedReason is the hint shown when a deploy with a
 // preview credential targets a runner that cannot inject it; empty when it can.
 // A preview host that reports its edge status (--preview-host) must also have
@@ -244,17 +249,20 @@ func (r Runner) PreviewCredentialsUnsupportedReason() string {
 }
 
 // forkRunnerUpstreamBase returns the upstream runner version a fork runner
-// older than RunnerVersionUpstreamV045Sync was built on, or "" for any other
+// older than RunnerVersionUpstreamV046Sync was built on, or "" for any other
 // version: 0.14.x predates the v0.4.3 sync (upstream v0.4.2's 0.11.2), 0.15.x
-// carries upstream v0.4.3 (0.13.2) and 0.16.x upstream main 88de4c63 (0.13.3).
+// carries upstream v0.4.3 (0.13.2), 0.16.x upstream main 88de4c63 (0.13.3) and
+// 0.17.x upstream v0.4.5 (0.13.5).
 // ponytail: an upstream-built 0.14.x/0.15.x runner would be treated the same
 // way (conservative: it loses newer upstream features here). Replace version
 // thresholds with reported capability flags if upstream ever ships 0.14.
 func forkRunnerUpstreamBase(version string) string {
 	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	switch {
-	case !rawVersionAtLeast(v, "0.14.0") || rawVersionAtLeast(v, RunnerVersionUpstreamV045Sync):
+	case !rawVersionAtLeast(v, "0.14.0") || rawVersionAtLeast(v, RunnerVersionUpstreamV046Sync):
 		return ""
+	case rawVersionAtLeast(v, RunnerVersionUpstreamV045Sync):
+		return RunnerVersionReworkArtifacts
 	case rawVersionAtLeast(v, RunnerVersionUpstreamMainSync):
 		return RunnerVersionWorkspaceRootSettings
 	case rawVersionAtLeast(v, RunnerVersionUpstreamSync):
@@ -312,6 +320,35 @@ func (r Runner) ComposePreviewUnsupportedReason() string {
 		version = "未知"
 	}
 	return fmt.Sprintf("执行机器版本 %s 过低，需升级至 %s 及以上才能部署 Compose 预览环境", version, RunnerVersionComposePreview)
+}
+
+const RunnerVersionCodeBuddyEnterprise = "0.13.6"
+
+// RunnerVersionRunLimitConcurrency follows the personal machine's LOOP limit
+// when claiming tasks, including on a restart with an existing session.
+const RunnerVersionRunLimitConcurrency = "0.13.7"
+
+// RunnerVersionDockerExit reports whether a Docker task and its descendants
+// stopped, independently of the host-side docker exec client's exit status.
+const RunnerVersionDockerExit = "0.13.8"
+
+const (
+	RunnerDockerExitConfirmed   = "confirmed"
+	RunnerDockerExitUnconfirmed = "unconfirmed"
+	RunnerTaskLeaseExpired      = "lease expired"
+)
+
+// CheckCodeBuddyEndpoint prevents older runners from treating an enterprise
+// endpoint as a generic gateway.
+func (r Runner) CheckCodeBuddyEndpoint(environment, baseURL string) error {
+	if CodeBuddyUsesEnterpriseEndpoint(environment) {
+		if !versionAtLeast(r.RunnerVersion, RunnerVersionCodeBuddyEnterprise) {
+			return fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy 企业域", RunnerVersionCodeBuddyEnterprise)
+		}
+	} else if baseURL != "" && !r.SupportsCodeBuddyBaseURL() {
+		return fmt.Errorf("执行机器需升级至 %s 才能使用 CodeBuddy Base URL", RunnerVersionCodeBuddyBaseURL)
+	}
+	return nil
 }
 
 // RunnerVersionRepositoryCache is the first runner that reuses a host cache
@@ -426,6 +463,19 @@ const RunnerVersionExistingWorkBranch = "0.7.0"
 // branch out instead.
 const RunnerVersionCreateNewWorkBranch = "0.9.1"
 
+// RunnerHeartbeat reports the applied task limit separately from the owner's
+// setting. Older daemons omit MaxConcurrency. Zero means unlimited.
+type RunnerHeartbeat struct {
+	Status                 string          `json:"status"`
+	RunningTasks           int             `json:"runningTasks"`
+	MaxConcurrency         *int            `json:"maxConcurrency,omitempty"`
+	Version                string          `json:"version,omitempty"`
+	Runtimes               []RunnerRuntime `json:"runtimes,omitempty"`
+	NativeSandboxAvailable bool            `json:"nativeSandboxAvailable"`
+	// PreviewHost is reported only by a --preview-host runner (fork).
+	PreviewHost *RunnerPreviewHost `json:"previewHost,omitempty"`
+}
+
 type Runner struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
@@ -437,8 +487,8 @@ type Runner struct {
 	// NativeSandboxAvailable is reported by the daemon. Older Runners leave it
 	// false so the platform does not choose native automatically for them.
 	NativeSandboxAvailable bool `json:"nativeSandboxAvailable"`
-	// RunLimit caps concurrently admitted top-level LOOP runs on a personal
-	// machine, counted like the project limit. 0 means unlimited.
+	// RunLimit caps both admitted top-level LOOPs and concurrent tasks on a
+	// personal machine. Each is counted separately. 0 means unlimited.
 	RunLimit   int             `json:"runLimit"`
 	Status     string          `json:"status"`
 	Runtimes   []RunnerRuntime `json:"runtimes,omitempty"`
@@ -738,6 +788,29 @@ type RunnerTask struct {
 	Preview *RunnerPreviewSpec `json:"preview,omitempty"`
 }
 
+// ExitUnconfirmed applies to terminal workflow tasks. Old Docker runners
+// acknowledged cancellation after stopping only the local Docker client.
+func (t RunnerTask) ExitUnconfirmed() bool {
+	if t.Action != "" || t.NodeID == "" || t.StartedAt == nil {
+		return false
+	}
+	if t.Status == RunnerTaskFailed && t.Error == RunnerTaskLeaseExpired {
+		return true
+	}
+	if t.Sandbox == nil || strings.TrimSpace(t.Sandbox.Profile.Driver) != "docker" {
+		return false
+	}
+	if t.Outputs != nil {
+		switch t.Outputs.DockerExit {
+		case RunnerDockerExitConfirmed:
+			return false
+		case RunnerDockerExitUnconfirmed:
+			return true
+		}
+	}
+	return t.Status == RunnerTaskCanceled || t.DesiredState == RunnerTaskDesiredCancel
+}
+
 // RunnerSandboxRequirements freezes the union needed by every run node, so
 // interactive terminals and script/agent tasks use the same sandbox identity.
 type RunnerSandboxRequirements struct {
@@ -962,6 +1035,9 @@ type RunnerRepository struct {
 	// CreateNewWorkBranch creates WorkBranch from the base ref and fails when a
 	// same-named remote head already exists.
 	CreateNewWorkBranch bool `json:"createNewWorkBranch,omitempty"`
+	// ShallowClone carries the platform's decision for a fresh checkout.
+	// Older invocations without this field use full history.
+	ShallowClone bool `json:"shallowClone,omitempty"`
 	// PreserveCheckout starts a generated LOOP branch at the existing local
 	// HEAD when the checkout was supplied by a conversation.
 	PreserveCheckout bool `json:"preserveCheckout,omitempty"`
@@ -1014,6 +1090,7 @@ type RunnerInputFile struct {
 // an invocation or script.
 type RunnerTaskOutputs struct {
 	RecoveryState string `json:"recoveryState,omitempty"`
+	DockerExit    string `json:"dockerExit,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`

@@ -3409,6 +3409,7 @@ export default function App() {
         <ImageLightbox
           src={imagePreview.src}
           alt={imagePreview.name}
+          name={imagePreview.name}
           onClose={() => setImagePreview(null)}
         />
       ) : null}

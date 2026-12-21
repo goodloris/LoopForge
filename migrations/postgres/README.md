@@ -23,7 +23,7 @@ postgres/
   050_native_sandbox_inline_assets.sql # 上游 041：沙箱内嵌 Dockerfile、local→native、退役旧表；./start.sh pull 自动执行（先备份）
   055_skill_bodies_to_files.sql    # 上游 042：技能正文移入 skill_files，暂停技能写入后手动执行
   057_loop_terminology.sql         # 上游 043：内置模板 SOP→LOOP 文案，安装脚本自动执行
-  058_product_delivery_review_rework.sql # 上游 044：产品方案 LOOP 评审打回设计，手动执行
+  058_product_delivery_review_rework.sql # 上游 044：产品方案 LOOP 评审打回设计，安装脚本自动执行
   061_knowledge_connectors.sql     # 上游 main 047：个人知识库连接器表，可选 DDL，AutoMigrate 也会建
   062_knowledge_usage_counts.sql   # 上游 main 048：知识库调用计数表，可选 DDL
   063_knowledge_usage_events.sql   # 上游 main 049：知识库调用明细表与 cited_count 列，可选 DDL（062 之后）
@@ -35,6 +35,10 @@ postgres/
   069_compose_preview_public_access.sql # 预览主机「公开访问」开关列，默认开启，可选 DDL，AutoMigrate 也会加
   070_compose_preview_egress.sql # 预览主机「出站访问」开关列，默认关闭，可选 DDL，AutoMigrate 也会加
   071_preview_credentials.sql    # 预览环境注入的项目凭据与发起人两列，可选 DDL，AutoMigrate 也会加
+  072_assistant_activity_chunks.sql      # 上游 v0.4.6 054：对话活动分页表，可选 DDL
+  073_assistant_skills_memory.sql        # 上游 v0.4.6 055：Main Bot 技能与记忆三列，可选 DDL
+  074_issue_attachments.sql              # 上游 v0.4.6 056：需求附件表与运行快照表，可选 DDL
+  075_notification_delivery_mentions.sql # 上游 v0.4.6 056：通知投递 @ 成员列，可选 DDL
   seed/
     001_public_catalog.sql      # 公共目录，等价于 ../seed/001_public_catalog.sql
     002_welcome_project.sql     # 体验项目，等价于 ../seed/002_welcome_project.sql
@@ -164,7 +168,7 @@ MySQL 的 `utf8mb4_unicode_ci` 让 `uq_users_login`、`uq_business_domains_name`
 | 055_skill_bodies_to_files | 技能正文移入 skill_files | **需要等价物**：本目录 055，暂停技能写入后手动执行；hints 在仍有内嵌正文时提示 |
 | 056_asset_evolution | 进化中心表 | 不需要，gorm 已建 |
 | 057_loop_terminology | 内置模板与体验项目的 LOOP 文案 | **需要等价物**：本目录 057，安装脚本与 `./start.sh pull` 自动回放；新安装 seed 已带 |
-| 058_product_delivery_review_rework | 产品方案 LOOP 评审打回 | **需要等价物**：本目录 058，手动执行（seed 未带，与上游一致） |
+| 058_product_delivery_review_rework | 产品方案 LOOP 评审打回 | **需要等价物**：本目录 058。上游 v0.4.6 起 seed 已带、安装脚本与 `./start.sh pull` 自动回放（见下文「上游 v0.4.6」） |
 | 059_evolution_asset_queue | 进化队列表、提案 revision 列 | 不需要，gorm 已建 |
 | 060_evolution_sop_policies | 按 LOOP 的进化策略表 | 不需要，gorm 已建 |
 
@@ -192,6 +196,19 @@ MySQL 的 `utf8mb4_unicode_ci` 让 `uq_users_login`、`uq_business_domains_name`
 | 065_api_tokens_sealed_token | `api_tokens.sealed_token` TEXT | 可选：本目录 065 |
 | 066_preview_site_backends | `run_previews.site_backends` LONGTEXT | 可选：本目录 066（TEXT） |
 | 067_runner_display_name | `runners.display_name` VARCHAR(120) | 可选：本目录 067 |
+
+## 上游 v0.4.6（迁移 072–075）
+
+上游 v0.4.5 之后到 v0.4.6（86bcbcd7）新增 4 个脚本，同步时接在 fork 当时最大号 071 之后（上游号 → 本仓库号）：054_assistant_activity_chunks→072、055_assistant_skills_memory→073、056_issue_attachments→074、056_notification_delivery_mentions→075。四个都是增量 DDL，平台启动时 AutoMigrate 会在两种数据库上建出同样的表和列；MySQL 版与本目录的 PG 版都可重复执行，安装脚本不执行。`TestPostgresUpstreamMainDDLMigrations` 同样把它们各执行两遍。
+
+上游这一段还改了一个已有迁移和 seed：044（本仓库 058）的条件加上「评审预算为空或 0」和「方案设计仍直接连到评审」，seed 里产品方案 LOOP 的评审节点直接带 `rejectTo: design`、`maxReworks: 2`，并且安装脚本与 `./start.sh pull` 开始自动回放 044。本仓库跟随上游：MySQL 与本目录的 058 都按新条件改写，两边的 seed 同步加上返工目标，`scripts/install-schema-extensions.sh` 在两种数据库上回放 058。
+
+| 脚本 | 内容 | PG 结论 |
+|---|---|---|
+| 072_assistant_activity_chunks | 对话活动分页表（LONGBLOB 正文、JSON `dispatch_ids`） | 可选：本目录 072（bytea、jsonb） |
+| 073_assistant_skills_memory | `assistant_preferences.skills_json`、`memory_enabled`、`memory` | 可选：本目录 073（boolean） |
+| 074_issue_attachments | `issue_attachments`、`run_issue_assets` 两表（MEDIUMBLOB） | 可选：本目录 074（bytea） |
+| 075_notification_delivery_mentions | `notification_deliveries.mentions` TEXT | 可选：本目录 075 |
 
 ## .loopool 改名与预览公开访问（迁移 068–071）
 

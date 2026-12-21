@@ -540,7 +540,8 @@ INSERT INTO skills (id, name, payload) VALUES ('v043-skill', 'S', '{"id":"v043-s
 
 	exec(`INSERT INTO generic_templates (id, name, payload) VALUES
  ('generic-backend-delivery', '通用后端交付 SOP', '{"Workflow":{"name":"通用后端交付 SOP"},"Agents":[]}'),
- ('generic-product-delivery', '通用产品方案 SOP', '{"Workflow":{"name":"通用产品方案 SOP","nodes":[{"id":"clarify"},{"id":"design"},{"id":"review","agentId":"generic-product-delivery-review"}]},"Agents":[]}')
+ ('generic-product-delivery', '通用产品方案 SOP', '{"Workflow":{"name":"通用产品方案 SOP","nodes":[{"id":"clarify"},{"id":"design"},{"id":"review","agentId":"generic-product-delivery-review","maxReworks":0}],"edges":[{"id":"e-1","source":"design","target":"review","when":"success"}]},"Agents":[]}'),
+ ('v044-edited-product', 'P', '{"Workflow":{"nodes":[{"id":"clarify"},{"id":"design"},{"id":"review","agentId":"generic-product-delivery-review"}],"edges":[{"source":"clarify","target":"review"}]},"Agents":[]}')
  ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, payload = EXCLUDED.payload;
 INSERT INTO projects (id, name, payload) VALUES ('welcome', 'W', '{"id":"welcome","description":"从创建需求、选择 SOP 到查看运行与审批，体验完整交付流程。"}')
  ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload`)
@@ -555,6 +556,15 @@ INSERT INTO projects (id, name, payload) VALUES ('welcome', 'W', '{"id":"welcome
 	if got := one(`SELECT (payload #>> '{Workflow,nodes,2,rejectTo}') || (payload #>> '{Workflow,nodes,2,maxReworks}') FROM generic_templates WHERE id = 'generic-product-delivery'`); got != "design2" {
 		t.Fatalf("product review rework = %q", got)
 	}
+	// Upstream 044 leaves a graph where 方案设计 no longer feeds the review.
+	exec(`UPDATE generic_templates SET id = 'generic-product-delivery-x' WHERE id = 'generic-product-delivery';
+UPDATE generic_templates SET id = 'generic-product-delivery' WHERE id = 'v044-edited-product'`)
+	run("058_product_delivery_review_rework.sql")
+	if got := one(`SELECT COALESCE(payload #>> '{Workflow,nodes,2,rejectTo}', 'none') FROM generic_templates WHERE id = 'generic-product-delivery'`); got != "none" {
+		t.Fatalf("edited product review rework = %q", got)
+	}
+	exec(`DELETE FROM generic_templates WHERE id = 'generic-product-delivery';
+UPDATE generic_templates SET id = 'generic-product-delivery' WHERE id = 'generic-product-delivery-x'`)
 
 	exec(`DELETE FROM notification_bots WHERE id = 'v043-bot';
 INSERT INTO notification_bots (id, project_id, payload) VALUES ('v043-bot', 'p', '{"channel":"wecom","botId":"wx-1","enabled":true,"interactionEnabled":true}')`)
@@ -565,7 +575,8 @@ INSERT INTO notification_bots (id, project_id, payload) VALUES ('v043-bot', 'p',
 	}
 }
 
-// The PostgreSQL DDL counterparts of upstream main's 047–050 (fork 061–064)
+// The PostgreSQL DDL counterparts of upstream main's 047–050 (fork 061–064),
+// v0.4.5's 051–053 (065–067), v0.4.6's 054–056 (072–075) and fork 069–071
 // run twice on the AutoMigrate schema: every statement is a no-op there, so
 // the scripts and the gorm models describe the same tables.
 func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
@@ -583,7 +594,8 @@ func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
 	}
 	for _, name := range []string{"061_knowledge_connectors.sql", "062_knowledge_usage_counts.sql", "063_knowledge_usage_events.sql", "064_user_disabled.sql",
 		"065_api_tokens_sealed_token.sql", "066_preview_site_backends.sql", "067_runner_display_name.sql",
-		"069_compose_preview_public_access.sql", "070_compose_preview_egress.sql", "071_preview_credentials.sql"} {
+		"069_compose_preview_public_access.sql", "070_compose_preview_egress.sql", "071_preview_credentials.sql",
+		"072_assistant_activity_chunks.sql", "073_assistant_skills_memory.sql", "074_issue_attachments.sql", "075_notification_delivery_mentions.sql"} {
 		raw, err := os.ReadFile(pgMigrations + name)
 		if err != nil {
 			t.Fatal(err)
@@ -595,7 +607,7 @@ func TestPostgresUpstreamMainDDLMigrations(t *testing.T) {
 		}
 	}
 	var n int
-	if err := s.DB.Raw(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'users' AND column_name IN ('disabled_at', 'disabled_by')) OR (table_name = 'knowledge_document_usage_counts' AND column_name = 'cited_count') OR (table_name = 'knowledge_connectors' AND column_name = 'config_json' AND data_type = 'jsonb') OR (table_name = 'api_tokens' AND column_name = 'sealed_token') OR (table_name = 'run_previews' AND column_name = 'site_backends') OR (table_name = 'runners' AND column_name = 'display_name') OR (table_name = 'preview_environments' AND column_name IN ('credential_id', 'deployed_by')))`).Row().Scan(&n); err != nil || n != 9 {
-		t.Fatalf("columns = %d, %v; want 9", n, err)
+	if err := s.DB.Raw(`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND ((table_name = 'users' AND column_name IN ('disabled_at', 'disabled_by')) OR (table_name = 'knowledge_document_usage_counts' AND column_name = 'cited_count') OR (table_name = 'knowledge_connectors' AND column_name = 'config_json' AND data_type = 'jsonb') OR (table_name = 'api_tokens' AND column_name = 'sealed_token') OR (table_name = 'run_previews' AND column_name = 'site_backends') OR (table_name = 'runners' AND column_name = 'display_name') OR (table_name = 'preview_environments' AND column_name IN ('credential_id', 'deployed_by')) OR (table_name = 'assistant_activity_chunks' AND column_name = 'dispatch_ids' AND data_type = 'jsonb') OR (table_name = 'assistant_preferences' AND column_name IN ('skills_json', 'memory_enabled', 'memory')) OR (table_name IN ('issue_attachments', 'run_issue_assets') AND column_name = 'data' AND data_type = 'bytea') OR (table_name = 'notification_deliveries' AND column_name = 'mentions'))`).Row().Scan(&n); err != nil || n != 16 {
+		t.Fatalf("columns = %d, %v; want 16", n, err)
 	}
 }

@@ -456,6 +456,17 @@ New environment variable `AGENTFLOW_DEFAULT_EXECUTOR`: unset means CodeBuddy and
 - The 测试验证 role of the built-in backend, frontend and defect-fix SOPs writes 「未通过」 and fails the node when it cannot run the project's tests, instead of passing on manual checks. New installs get the prompt from the seed; existing installs run `migrations/037_generic_test_role_requires_tests.sql` by hand, which rewrites only unedited shipped prompts.
 - The platform image, the built-in `generic-backend` Dockerfile and the isolated sandbox add `python3-pip` and `python3-venv`, so a role can install Python test tools. The installer and `./start.sh pull` run `migrations/036_generic_backend_pip.sql` after 031, which updates the row only while it still holds the unedited previous default.
 
+## 0.4.6 — Requirement dependencies, Main Bot memory and Runner recovery
+
+- Split requirements into dependent steps and start a LOOP when its prerequisites are complete. Assign approvers by user or role, select execution machines for requirements, roles and LOOP steps, and preview interactive HTML prototypes in requirements and deliverables.
+- Bind skills to Main Bot and optionally keep memory across conversations. Large inline `SKILL.md` files now follow the same size limit as uploaded files. Confirming a draft no longer overwrites messages added by another client: the workbench retries only the receipt, not the tool call.
+- A replacement scheduler waits for old Runner tasks to stop, including when a parallel step is approved. A scheduler that lost its lease can no longer queue late work. Runner 0.13.8 stops the task's process tree inside shared Docker containers. If exit is uncertain, check the execution machine before retrying manually. The personal machine's concurrency limit now applies to tasks as well.
+- Preserve the last complete workspace checkpoint when reclamation fails. LOOP results retain the full diff and warn when a successful run leaves code unpushed. The built-in product review can send the design back for revision.
+- Add CodeBuddy enterprise-domain keys and WeCom group robot notifications with member mentions. Model selectors load paginated catalogs, and unpinned CodeBuddy roles honor the saved model.
+- The external workflow usage reporter now accepts RFC3339 timestamps with variable fractional seconds on Python 3.9 and 3.10.
+
+**Upgrading from v0.4.5.** Drain active work and back up the database and data directory. Check out `v0.4.6`, update saved image overrides and run `./start.sh pull`. See the [upgrade checklist](docs/deployment.md#upgrading-from-v045-to-v046) for Runner updates, additive schema changes and the built-in template update.
+
 ## 0.4.5 — English interface fixes and child LOOP status
 
 - Translate additional labels, actions, statuses, and errors across the workbench, run details, and settings. English mode now respects saved requirement titles and custom role and sandbox names.
