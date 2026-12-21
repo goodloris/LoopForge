@@ -60,6 +60,19 @@ type PreviewContract struct {
 	Required     bool   `json:"required,omitempty"`
 	CaptureShot  bool   `json:"captureScreenshot,omitempty"`
 	RetentionSec int64  `json:"retentionSec,omitempty"`
+	// CredentialID is the one project credential a compose deploy injects
+	// into every repository it deploys (演示环境凭据); empty injects none.
+	// Compose only; bound per project LOOP, never on a generic template.
+	CredentialID string `json:"credentialId,omitempty"`
+}
+
+// PreviewCredentialID is the compose contract's credential; empty for
+// static previews and contracts without one.
+func (c *PreviewContract) PreviewCredentialID() string {
+	if !c.Compose() {
+		return ""
+	}
+	return strings.TrimSpace(c.CredentialID)
 }
 
 // Static reports whether this contract asks the MVP static finalizer to run.

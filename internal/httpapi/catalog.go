@@ -1752,6 +1752,12 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		v.ProjectID = req.ProjectID
 		v.Shared = false
 		v.ProjectCredentialIDs = nil
+		// Credentials are bound per project: a copy starts without them.
+		if v.Preview != nil {
+			preview := *v.Preview
+			preview.CredentialID = ""
+			v.Preview = &preview
+		}
 		v.Status, v.Version, v.Revision = "draft", 1, 0
 		v.CreatedAt, v.UpdatedAt = time.Time{}, time.Time{}
 		if err := h.repo.PutWorkflow(v); err != nil {
@@ -1766,6 +1772,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 }
 
 func (h *catalogHandlers) validateWorkflowProjectCredentials(c *gin.Context, wf domain.WorkflowDefinition) bool {
+	if !h.validateWorkflowPreviewCredential(c, wf) {
+		return false
+	}
 	if len(wf.ProjectCredentialIDs) == 0 {
 		return true
 	}
@@ -1801,6 +1810,39 @@ func (h *catalogHandlers) validateWorkflowApprovers(c *gin.Context, wf domain.Wo
 				return false
 			}
 		}
+	}
+	return true
+}
+
+// validateWorkflowPreviewCredential checks the 部署演示环境 step's credential
+// when a LOOP is saved, restored or published: a project LOOP only, a saver
+// who may use the project's credentials, and an enabled credential of that
+// project. The run checks it again for its responsible user.
+func (h *catalogHandlers) validateWorkflowPreviewCredential(c *gin.Context, wf domain.WorkflowDefinition) bool {
+	id := wf.Preview.PreviewCredentialID()
+	if id == "" {
+		return true
+	}
+	if _, generic := h.repo.GenericTemplateByWorkflow(wf.ID); generic || wf.Generic || wf.ProjectID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请复制通用模板到当前项目后再选择演示环境凭据"})
+		return false
+	}
+	user, ok := h.requestUser(c.Request, true)
+	if use, _ := h.projectCredentialAccess(c.Request, wf.ProjectID, user.ID); !ok || !use {
+		c.JSON(http.StatusForbidden, gin.H{"error": "无权在该 LOOP 中选择演示环境凭据"})
+		return false
+	}
+	meta, found, err := h.repo.ProjectCredential(c.Request.Context(), wf.ProjectID, id)
+	switch {
+	case err != nil:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取演示环境凭据失败"})
+		return false
+	case !found:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "演示环境凭据不存在或不属于本项目"})
+		return false
+	case meta.Disabled:
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("演示环境凭据「%s」已停用", meta.Name)})
+		return false
 	}
 	return true
 }

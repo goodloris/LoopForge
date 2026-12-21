@@ -262,6 +262,11 @@ func (e *Engine) executeComposePreviewNode(ctx context.Context, runID string, no
 		fail(err)
 		return
 	}
+	// Checked before pushing, so a bad credential fails the step at once.
+	if _, err := e.LoopPreviewCredential(ctx, run, runner); err != nil {
+		fail(err)
+		return
+	}
 	var heads []domain.RunnerWorkBranchHead
 	if len(composePreviewRepositories(run)) > 0 {
 		if WorkspaceRunID(run) != run.ID {
@@ -368,7 +373,12 @@ type composePreviewClaim struct {
 // ponytail: repositories deploy one after another; run them in parallel if
 // multi-repository previews become common.
 func (e *Engine) deployComposePreviews(ctx context.Context, run domain.Run, nodeID string, cfg ComposePreviewConfig, runner domain.Runner, heads []domain.RunnerWorkBranchHead) (string, error) {
-	owner := composePreviewOwner{ProjectID: run.ExecutionContext.ProjectID, IssueID: strings.TrimSpace(run.ExecutionContext.IssueID), RunID: run.ID, NodeID: nodeID, UserID: run.ExecutionContext.ResponsibleUserID}
+	// One credential for every repository the step deploys.
+	credentialID, err := e.LoopPreviewCredential(ctx, run, runner)
+	if err != nil {
+		return "", err
+	}
+	owner := composePreviewOwner{ProjectID: run.ExecutionContext.ProjectID, IssueID: strings.TrimSpace(run.ExecutionContext.IssueID), RunID: run.ID, NodeID: nodeID, UserID: run.ExecutionContext.ResponsibleUserID, CredentialID: credentialID}
 	headByRepo := map[string]domain.RunnerWorkBranchHead{}
 	for _, head := range heads {
 		headByRepo[head.RepositoryID] = head

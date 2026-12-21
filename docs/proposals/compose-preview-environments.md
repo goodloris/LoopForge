@@ -114,7 +114,7 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 - runner 沿用非自管 `lf-caddy` 时校验其 `/etc/caddy/routes` 挂载源等于 `<root>/caddy/routes`，不一致报错退出。
 - 平台管理员在执行机器页也能看到并管理他人绑定的预览主机（其余控件只读）；非管理员看不到边缘错误文本。
 
-## 10. 项目凭据注入（一期已实施）
+## 10. 项目凭据注入（一期、二期已实施）
 
 目标：配置不进仓库。用户在发布预览时选一份项目凭据，runner 把它写成 env 文件注入预览的容器，同时作为 compose 插值变量。本期只覆盖对话发布（面板与 Main Bot），LOOP「部署预览环境」节点放二期（§10.11）。
 
@@ -264,3 +264,10 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 - **发布人字段。** §10.5 的 `deployedBy: {id, name}` 实现为平铺的 `deployedById`、`deployedByName`。
 - **编辑 env-file 凭据。** 编辑时粘贴 dotenv 会替换全部变量与值；不粘贴则逐个修改、新增、删除变量。
 - **测试。** `internal/domain/project_credential_envfile_test.go`（dotenv 解析、类型校验、版本门槛）、`internal/httpapi/preview_env_credentials_test.go`（选择权限、会话保存保留、改项目清空、发布校验、领取解析与失败分支、任务入库不含值、沙箱绑定拒绝保留名）、`internal/runner/preview_credentials_test.go`（插值合并、env 文件权限与清理、脱敏门槛、服务列表校验、override、摘要、本机 Compose 合并结果）、`preview_docker_test.go` 集成测试（真实容器里的值、同凭据 no-op、部署后无 env 文件）、`chatbot/tests/preview-envs-panel.test.jsx`（下拉选择、只读、卡片与过期提示）。
+
+### 10.14 二期：LOOP「部署演示环境」节点（已实施）
+
+- `PreviewContract.CredentialID`（`preview.credentialId`，仅 compose）：节点抽屉里单选一份项目凭据，作用于本次部署的所有仓库，与沙箱凭据 `projectCredentialIds` 是两个字段。
+- 保存、恢复版本、发布时校验（`validateWorkflowPreviewCredential`）：仅项目 LOOP，保存人对项目凭据有使用权，凭据属于该项目且未停用；复制模板时清空。
+- 运行时（`Engine.LoopPreviewCredential`）在推送前检查：凭据仍存在且未停用、run 责任人有使用权、演示主机支持注入。任一不满足节点失败，不退回「不注入」。之后与对话共用 claim（`credential_id`、`deployed_by` = 责任人）、领取时解析与 runner 注入。
+- 已知边界：Main Bot 以用户身份调用 `workflows_save` 时同样能设置该字段，与沙箱凭据现状一致；需要限制时应给工具来源的请求加统一标记，另行处理。
