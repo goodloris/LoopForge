@@ -43,23 +43,32 @@ function previewEnvUpdatedByHTML(env,runId){
 // environment shows it as a link with a copy button.
 // opts.facts adds detail cells (HTML) after the built-in ones; opts.canDestroy
 // false hides the destroy button (the global list knows the caller's rights).
+// One labelled value in a card; wide spans the full row of its grid.
+function previewEnvFieldHTML(label,value,cls=''){
+  return `<div class="preview-env-field${cls?` ${cls}`:''}"><span class="preview-env-label">${escapeHTML(label)}</span><div class="preview-env-value">${value}</div></div>`;
+}
 function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false,opts={}){
   const id=escapeHTML(env.id);
-  const sha=env.sha?`<code title="${escapeHTML(env.sha)}">${escapeHTML(env.sha.slice(0,8))}</code>`:'—';
+  const sha=env.sha?`<code title="${escapeHTML(env.sha)}">${escapeHTML(env.sha.slice(0,8))}</code>`:'';
+  const branch=env.branch?`<span title="${escapeHTML(env.branch)}">${escapeHTML(env.branch)}</span>`:'';
+  const ref=branch||sha?`<span class="preview-env-ref">${branch}${branch&&sha?'<span aria-hidden="true">·</span>':''}${sha}</span>`:'';
   const live=env.status!=='destroyed'&&env.status!=='destroying';
   const direct=publicAccess&&env.status==='ready'&&/^https?:\/\//.test(env.url||'');
   const url=!env.url||!live?'—':direct
     ?`<a class="preview-env-url" href="${escapeHTML(env.url)}/" target="_blank" rel="noopener noreferrer" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</a><button type="button" class="button ghost small" data-preview-env-copy-url="${escapeHTML(env.url)}/" aria-label="${escapeHTML(previewEnvT('复制演示环境链接','Copy demo environment link'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
     :`<code class="preview-env-url" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</code>`;
   const password=env.adminPassword
-    ?`<code>${escapeHTML(adminUser)}</code> / <code data-preview-env-secret>${escapeHTML(env.adminPassword)}</code><button type="button" class="button ghost small" data-preview-env-copy="${escapeHTML(env.adminPassword)}" aria-label="${escapeHTML(previewEnvT('复制管理员密码','Copy admin password'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
+    ?`<code class="preview-env-secret" title="${escapeHTML(adminUser)} / ${escapeHTML(env.adminPassword)}">${escapeHTML(adminUser)} / <span data-preview-env-secret>${escapeHTML(env.adminPassword)}</span></code><button type="button" class="button ghost small" data-preview-env-copy="${escapeHTML(env.adminPassword)}" aria-label="${escapeHTML(previewEnvT('复制管理员密码','Copy admin password'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
     :`<span class="muted">${escapeHTML(previewEnvT('仅项目成员可见','Visible to project members'))}</span>`;
   const actions=[
     env.status==='ready'&&env.adminPassword?`<button type="button" class="button primary small" data-preview-env-open="${id}">${escapeHTML(previewEnvT('打开演示环境','Open demo environment'))}</button>`:'',
     opts.canDestroy!==false&&previewEnvDestroyLabel(env)?`<button type="button" class="button danger-outline small" data-preview-env-destroy="${id}">${escapeHTML(previewEnvDestroyLabel(env))}</button>`:''
   ].join('');
   const error=env.lastError?`<p class="preview-env-error">${escapeHTML(env.lastError)}</p>`:'';
-  return `<article class="preview-env-card" data-preview-env="${id}"><header><b>${escapeHTML(previewEnvRepoName(env))}</b>${previewEnvBadgeHTML(env.status)}</header><div class="detail-grid"><div class="detail-fact"><span>${escapeHTML(previewEnvT('提交','Commit'))}</span><b>${sha}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('分支','Branch'))}</span><b>${escapeHTML(env.branch||'—')}</b></div><div class="detail-fact"><span>URL</span><b>${url}</b></div><div class="detail-fact"><span>${escapeHTML(previewEnvT('管理员账号','Admin account'))}</span><b>${password}</b></div>${opts.facts||''}</div>${previewEnvUpdatedByHTML(env,runId)}${error}${actions?`<div class="preview-env-actions">${actions}</div>`:''}</article>`;
+  const head=`<header><div class="preview-env-title"><b>${escapeHTML(previewEnvRepoName(env))}</b>${previewEnvBadgeHTML(env.status)}${ref}</div>${actions?`<div class="preview-env-actions">${actions}</div>`:''}</header>`;
+  const access=`<div class="preview-env-access">${previewEnvFieldHTML('URL',url)}${previewEnvFieldHTML(previewEnvT('管理员账号','Admin account'),password)}</div>`;
+  const meta=opts.facts?`<div class="preview-env-meta">${opts.facts}</div>`:'';
+  return `<article class="preview-env-card" data-preview-env="${id}">${head}${access}${meta}${previewEnvUpdatedByHTML(env,runId)}${error}</article>`;
 }
 // list: undefined while loading, {error} on failure, or the API payload.
 // runId marks the run page, where redeployed environments are labelled.
@@ -142,13 +151,13 @@ function previewEnvRetentionHTML(retention,item={}){
     :expires?previewEnvT(`${expires} 无新部署即回收`,`removed at ${expires} without a new deploy`)
     :item.source==='issue'&&retention?.rule==='conversation'?previewEnvT('对话归档后按需求规则回收','After the conversation is archived, the requirement rule applies')
     :'';
-  const note=text?` <span class="muted">${escapeHTML(text)}</span>`:'';
+  const note=text?`<span class="preview-env-note muted">${escapeHTML(text)}</span>`:'';
   return `<span class="hui-badge" data-size="sm" data-tone="${tone}"><span class="hui-badge-label">${escapeHTML(previewEnvT(zh,en))}</span></span>${note}`;
 }
 // The source cell: a button that opens the requirement, run or conversation;
 // a conversation the caller may not open (no title) is plain text.
 function previewEnvSourceHTML(item){
-  const button=(kind,id,label)=>`<button type="button" class="button ghost small" data-preview-env-source="${kind}" data-preview-env-source-id="${escapeHTML(id)}" data-preview-env-project="${escapeHTML(item.projectId||'')}">${escapeHTML(label)}</button>`;
+  const button=(kind,id,label)=>`<button type="button" class="button ghost small preview-env-source" title="${escapeHTML(label)}" data-preview-env-source="${kind}" data-preview-env-source-id="${escapeHTML(id)}" data-preview-env-project="${escapeHTML(item.projectId||'')}">${escapeHTML(label)}</button>`;
   if(item.source==='issue')return button('issue',item.issueId,previewEnvT('需求：','Requirement: ')+(item.issueTitle||item.issueId));
   if(item.source==='conversation'){
     const owner=item.conversationOwner?` <span class="muted">${escapeHTML(previewEnvT(`（${item.conversationOwner}）`,`(${item.conversationOwner})`))}</span>`:'';
@@ -158,10 +167,10 @@ function previewEnvSourceHTML(item){
   return item.lastRunId?button('run',item.lastRunId,previewEnvT('运行 ','Run ')+item.lastRunId):'—';
 }
 function previewEnvOverviewFactsHTML(item){
-  const fact=(label,value)=>`<div class="detail-fact"><span>${escapeHTML(label)}</span><b>${value}</b></div>`;
-  return fact(previewEnvT('来源','Source'),previewEnvSourceHTML(item))
+  const fact=previewEnvFieldHTML;
+  return fact(previewEnvT('来源','Source'),previewEnvSourceHTML(item),'preview-env-field-source')
     +fact(previewEnvT('项目','Project'),escapeHTML(item.projectName||item.projectId||'—'))
-    +fact(previewEnvT('回收规则','Removal'),previewEnvRetentionHTML(item.retention,item))
+    +fact(previewEnvT('回收规则','Removal'),previewEnvRetentionHTML(item.retention,item),'preview-env-field-retention')
     +fact(previewEnvT('最近部署','Last deploy'),escapeHTML(previewEnvDateText(item.deployedAt)||'—'));
 }
 // The conversation rule of this deployment, shown above the list.
