@@ -1692,13 +1692,29 @@ html[data-theme="dark"] .agent-studio-v2{box-shadow:0 18px 56px rgba(0,0,0,.42),
 }
 /* Compose preview environment cards (app/preview-envs.js): run tab and requirement drawer. */
 .preview-env-list{display:flex;flex-direction:column;gap:12px;padding:4px 0}
-.preview-env-card{border:1px solid var(--hui-border);border-radius:12px;background:var(--hui-surface);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
-.preview-env-card>header{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.preview-env-card .detail-fact b{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.preview-env-url{overflow-wrap:anywhere}
+.preview-env-card{border:1px solid var(--hui-border);border-radius:12px;background:var(--hui-surface);padding:12px 14px;display:flex;flex-direction:column;gap:12px;min-width:0;container-type:inline-size}
+.preview-env-card>header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.preview-env-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
+.preview-env-title>b{color:var(--hui-text);font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.preview-env-ref{display:inline-flex;align-items:center;gap:6px;min-width:0;color:var(--hui-muted);font-size:12px}
+.preview-env-ref>span:not([aria-hidden]){max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.preview-env-ref code{font-family:var(--hui-mono);font-size:12px}
+/* Access row: what a reviewer copies. Values stay on one line and ellipsize; the full value is in title. */
+.preview-env-access{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 16px;padding:10px 12px;border-radius:8px;background:var(--hui-canvas)}
+.preview-env-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px}
+.preview-env-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.preview-env-label{color:var(--hui-muted);font-size:11px;line-height:16px}
+.preview-env-value{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0;color:var(--hui-text);font-size:12.5px;font-weight:500;line-height:20px}
+.preview-env-access .preview-env-value{flex-wrap:nowrap}
+.preview-env-value>.button{flex:none}
+.preview-env-url,.preview-env-secret{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.preview-env-secret{font-family:var(--hui-mono);font-size:12px}
+.preview-env-source.button{display:block;line-height:30px;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.preview-env-value .preview-env-note{flex-basis:100%;font-weight:400}
 .preview-env-error{margin:0;color:var(--hui-error);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .preview-env-note{margin:0;font-size:12px}
-.preview-env-actions{display:flex;gap:8px;justify-content:flex-end}
+.preview-env-actions{display:flex;flex:none;gap:8px;margin-left:auto}
+@container (min-width:760px){.preview-env-meta{grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr))}}
 #runsView .worker-log-section{
   flex:1 1 auto;
   min-height:0;
@@ -2381,10 +2397,6 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
 #runnersView .runner-list-heading h2{margin:0;color:var(--rv-text);font-size:15px;font-weight:600}
 #runnersView .runner-preview-envs-filter{margin-left:auto;width:auto;min-width:180px}
 #runnersView .runner-preview-envs-note{margin:0 0 10px;font-size:12px}
-#runnersView #previewEnvOverview .preview-env-card .detail-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
-/* Values inside a fact (removal badge and its note) are not fact labels. */
-#runnersView #previewEnvOverview .detail-fact b span{display:inline-flex;font-size:12px;color:inherit;text-transform:none;letter-spacing:normal}
-#runnersView #previewEnvOverview .detail-fact b span.muted{color:var(--hui-muted);font-weight:400}
 #runnersView #runnerAutoAssign{flex:none;height:30px;min-height:30px;padding:0 12px;font-size:12.5px}
 #runnersView #runnerAutoAssign[hidden]{display:none}
 #runnersView .runner-count{color:var(--rv-muted);font-size:12px;font-variant-numeric:tabular-nums}
