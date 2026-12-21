@@ -29,6 +29,46 @@ func (e *Engine) ResolveRunProjectCredentialEnv(ctx context.Context, run domain.
 	return e.repo.ResolveProjectCredentialEnv(ctx, projectID, wf.ProjectCredentialIDs)
 }
 
+// LoopPreviewCredential checks the credential a LOOP's 部署演示环境 step
+// injects (run.WorkflowSnapshot.Preview.CredentialID) before anything is
+// claimed: the LOOP must belong to the run's project, the credential must
+// still exist and be enabled, the run's responsible user must be allowed to
+// use the project's credentials, and the preview host must be able to inject
+// it. A deleted or disabled credential fails the step rather than deploying
+// without it. Empty without a credential.
+func (e *Engine) LoopPreviewCredential(ctx context.Context, run domain.Run, runner domain.Runner) (string, error) {
+	wf := run.WorkflowSnapshot
+	id := wf.Preview.PreviewCredentialID()
+	if id == "" {
+		return "", nil
+	}
+	projectID := run.ExecutionContext.ProjectID
+	if wf.Generic || projectID == "" || projectID != wf.ProjectID {
+		return "", fmt.Errorf("请将 LOOP 复制到当前项目后重新选择演示环境凭据")
+	}
+	meta, found, err := e.repo.ProjectCredential(ctx, projectID, id)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("读取演示环境凭据失败：%w", err)
+	case !found:
+		return "", fmt.Errorf("「部署演示环境」选定的演示环境凭据已删除，请在 LOOP 设计器里重新选择")
+	case meta.Disabled:
+		return "", fmt.Errorf("「部署演示环境」选定的演示环境凭据「%s」已停用", meta.Name)
+	}
+	project, found := e.repo.Project(projectID)
+	user, signedIn := e.repo.User(run.ExecutionContext.ResponsibleUserID)
+	if !found || !signedIn {
+		return "", fmt.Errorf("运行责任人无权使用演示环境凭据「%s」", meta.Name)
+	}
+	if use, _ := domain.ProjectCredentialAccess(project, user.ID, e.repo.IsPlatformAdmin(user.LoginName)); !use {
+		return "", fmt.Errorf("运行责任人 %s 无权使用演示环境凭据「%s」", user.LoginName, meta.Name)
+	}
+	if reason := runner.PreviewCredentialsUnsupportedReason(); reason != "" {
+		return "", errors.New(reason)
+	}
+	return id, nil
+}
+
 func (e *Engine) requireProjectCredentialRunner(workflow domain.WorkflowDefinition, runnerID string) error {
 	if len(workflow.ProjectCredentialIDs) == 0 || runnerID == "" {
 		return nil

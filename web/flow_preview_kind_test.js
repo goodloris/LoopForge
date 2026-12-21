@@ -46,8 +46,11 @@ assert.deepEqual(wf.edges.map(e => `${e.source}>${e.target}`), ['a>af-preview-de
 assert.equal(wf.nodes.find(n => n.id === 'b').rejectTo, 'af-preview-deploy');
 assert.equal(context.state.selectedNode, 'af-preview-deploy');
 
-// And back: static defaults return, composeFile is dropped, B stays connected.
+// And back: static defaults return, composeFile and the demo environment
+// credential are dropped, B stays connected.
+wf.preview.credentialId = 'pc-1';
 api.setWorkflowPreviewKind(wf, 'static');
+assert.equal('credentialId' in wf.preview, false);
 assert.equal(wf.preview.kind, 'static');
 assert.equal(wf.preview.sourcePath, 'dist');
 assert.equal('composeFile' in wf.preview, false);

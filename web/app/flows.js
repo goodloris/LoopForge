@@ -19,7 +19,7 @@ function setWorkflowPreviewKind(wf,kind){
   const prev=workflowPreviewContract(wf)||{};
   wf.preview=kind==='compose'
     ?{...prev,enabled:true,kind:'compose',composeFile:prev.composeFile||PREVIEW_DEFAULT_COMPOSE_FILE}
-    :(({composeFile,...rest})=>({...rest,kind:'static'}))(prev);
+    :(({composeFile,credentialId,...rest})=>({...rest,kind:'static'}))(prev);
   if(kind!=='compose')ensurePreviewContract();
   const old=(wf.nodes||[]).find(n=>isPreviewBuildNode(n.id));
   if(!old)return;
@@ -1498,6 +1498,7 @@ function renderComposePreviewProperties(host,n){
         <p class="prop-hint">运行到该节点时推送各仓库的工作分支，把含 compose 文件的仓库部署到演示主机，节点输出里给出访问地址；没有 compose 文件的仓库会跳过。需求结束或 MR 合并后自动销毁。它只有成功出口。</p>
         ${previewKindFieldHTML('compose')}
         <div class="fd-field"><label for="previewNodeComposeFile">Compose 文件</label><input class="input" id="previewNodeComposeFile" value="${escapeHTML(file)}" placeholder="${escapeHTML(PREVIEW_DEFAULT_COMPOSE_FILE)}" spellcheck="false"><small class="prop-hint">相对每个仓库根目录</small></div>
+        <div class="fd-field" data-preview-credential-field hidden><label for="previewNodeCredential">演示环境凭据</label><select class="select" id="previewNodeCredential"><option value="">不注入凭据</option></select><small class="prop-hint">选中的项目凭据写成 env 文件注入本次部署的所有仓库，并可在 compose 里用 \${VAR} 插值。只选给演示环境准备的测试凭据：分支里的代码能读到它们。凭据停用或删除后，该步骤会失败。</small></div>
       </div></section>
     </div>
     <div class="fd-df"><span class="fd-df-hint">从左侧「成功」出口连到下一步；预览节点没有失败出口</span></div>`;
@@ -1505,6 +1506,32 @@ function renderComposePreviewProperties(host,n){
   const input=$('#previewNodeComposeFile');
   input.disabled=flowReadOnly();
   input.onchange=()=>{flowHistory.record();updatePreviewContract({composeFile:input.value.trim()||PREVIEW_DEFAULT_COMPOSE_FILE});dirty();renderCanvas();};
+  renderComposePreviewCredential(state.workflow);
+}
+// renderComposePreviewCredential fills the 部署演示环境 step's credential
+// select: one project credential for every repository the step deploys.
+// Project LOOPs only; a generic template is copied first.
+let composePreviewCredentialRequest=0;
+async function renderComposePreviewCredential(wf){
+  const field=document.querySelector('[data-preview-credential-field]');
+  const select=$('#previewNodeCredential');
+  if(!field||!select||!wf)return;
+  const visible=!!wf.projectId&&!catalogGeneric(wf)&&!catalogForeign(wf.projectId);
+  field.hidden=!visible;
+  if(!visible)return;
+  const stamp=++composePreviewCredentialRequest;
+  const current=wf.preview?.credentialId||'';
+  select.disabled=true;
+  let credentials=[];
+  try{({credentials=[]}=await api(projectCredentialsPath(wf.projectId),{silent:true}));}
+  catch(err){if(stamp===composePreviewCredentialRequest)select.title=String(err?.message||err);return}
+  if(stamp!==composePreviewCredentialRequest||state.workflow!==wf)return;
+  const known=credentials.some(c=>c.id===current);
+  select.innerHTML='<option value="">不注入凭据</option>'
+    +(current&&!known?`<option value="${escapeHTML(current)}" selected>凭据已删除</option>`:'')
+    +credentials.map(c=>`<option value="${escapeHTML(c.id)}" ${c.id===current?'selected':''} ${c.disabled&&c.id!==current?'disabled':''} data-i18n-data>${escapeHTML(c.name)}（${(c.variables||[]).length} 个变量${c.disabled?'，已停用':''}）</option>`).join('');
+  select.disabled=flowReadOnly();
+  select.onchange=()=>{flowHistory.record();updatePreviewContract({credentialId:select.value});dirty();};
 }
 // Only shown when the LOOP notifies through a WeCom group webhook, the one channel that can @ members.
 function nodeMentionsPane(n){

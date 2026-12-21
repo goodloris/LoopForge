@@ -6932,6 +6932,26 @@ components:
             about the dependency before the first run.
           items:
             $ref: "#/components/schemas/WorkflowRequirement"
+        preview:
+          type: object
+          additionalProperties: true
+          description: >-
+            Preview contract. kind compose adds the 部署演示环境 (deploy demo environment) step;
+            static builds and archives a static site.
+          properties:
+            enabled: {type: boolean}
+            kind: {type: string, enum: [static, compose]}
+            composeFile: {type: string, description: "Compose only; default .loopool/preview/compose.yaml"}
+            credentialId:
+              type: string
+              description: >-
+                Compose only. One project credential injected into every repository the step deploys
+                (env file on every service, or those in x-loopool-preview.credentials, plus ${VAR}
+                interpolation). Project LOOPs only: saving, restoring or publishing checks that the saver
+                may use the project's credentials and that the credential is enabled and belongs to the
+                LOOP's project; copies start without it. At run time the step fails when the credential is
+                deleted or disabled, the run's responsible user may not use it, or the demo host cannot
+                inject it.
         nodes:
           type: array
           items:

@@ -250,3 +250,74 @@ func TestEnvFileCredentialSandboxBinding(t *testing.T) {
 		t.Fatal("multi-line env-file value accepted")
 	}
 }
+
+// TestWorkflowPreviewCredentialValidation covers saving a LOOP whose
+// 部署演示环境 step picks a credential: project LOOPs only, savers who may use
+// the project's credentials, and an enabled credential of that project.
+func TestWorkflowPreviewCredentialValidation(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_PROJECT_CREDENTIAL_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	users := map[string]domain.User{}
+	for _, name := range []string{"wc-owner", "wc-viewer"} {
+		if err := st.PutUser(domain.User{LoginName: name}); err != nil {
+			t.Fatal(err)
+		}
+		users[name], _ = st.UserByLoginName(name)
+	}
+	for _, p := range []domain.Project{
+		{ID: "wc-proj", Name: "P", OwnerID: users["wc-owner"].ID, Members: []domain.ProjectMember{{UserID: users["wc-viewer"].ID, Role: "viewer"}}},
+		{ID: "wc-other", Name: "O", OwnerID: users["wc-owner"].ID},
+	} {
+		if err := st.PutProject(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ project, id string }{{"wc-proj", "wc-cred"}, {"wc-other", "wc-foreign"}} {
+		if _, err := st.SaveProjectCredential(t.Context(), c.project, c.id, true, domain.ProjectCredentialInput{Name: c.id, Kind: domain.ProjectCredentialEnvFile, Dotenv: "API_KEY=x\n"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng := engine.New(st, runtime.NewManager(t.TempDir()))
+	h := &catalogHandlers{deps: &deps{repo: st, engine: eng}}
+	check := func(user string, wf domain.WorkflowDefinition) (bool, int, string) {
+		c, rec := workbenchContext(users[user], http.MethodPut, "/api/workflows", bytes.NewBuffer(nil))
+		ok := h.validateWorkflowProjectCredentials(c, wf)
+		return ok, rec.Code, rec.Body.String()
+	}
+	wf := func(credentialID string, kind string) domain.WorkflowDefinition {
+		return domain.WorkflowDefinition{ID: "wc-flow", ProjectID: "wc-proj", Preview: &domain.PreviewContract{Enabled: true, Kind: kind, CredentialID: credentialID}}
+	}
+	if ok, code, body := check("wc-owner", wf("wc-cred", domain.PreviewKindCompose)); !ok {
+		t.Fatalf("owner save = %d %s", code, body)
+	}
+	if ok, code, _ := check("wc-viewer", wf("wc-cred", domain.PreviewKindCompose)); ok || code != http.StatusForbidden {
+		t.Fatalf("viewer save = %v %d", ok, code)
+	}
+	if ok, code, _ := check("wc-owner", wf("wc-foreign", domain.PreviewKindCompose)); ok || code != http.StatusBadRequest {
+		t.Fatalf("other project's credential = %v %d", ok, code)
+	}
+	generic := wf("wc-cred", domain.PreviewKindCompose)
+	generic.Generic = true
+	if ok, code, _ := check("wc-owner", generic); ok || code != http.StatusBadRequest {
+		t.Fatalf("generic template = %v %d", ok, code)
+	}
+	if _, err := st.SaveProjectCredential(t.Context(), "wc-proj", "wc-cred", false, domain.ProjectCredentialInput{Name: "wc-cred", Kind: domain.ProjectCredentialEnvFile, Disabled: true,
+		Fields: []domain.ProjectCredentialVariableInput{{Name: "API_KEY", PreviousName: "API_KEY"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, body := check("wc-owner", wf("wc-cred", domain.PreviewKindCompose)); ok || !strings.Contains(body, "已停用") {
+		t.Fatalf("disabled credential = %v %s", ok, body)
+	}
+	// A static contract or no credential is not checked, even for a viewer.
+	if ok, _, _ := check("wc-viewer", wf("wc-cred", domain.PreviewKindStatic)); !ok {
+		t.Fatal("static contract checked")
+	}
+	if ok, _, _ := check("wc-viewer", wf("", domain.PreviewKindCompose)); !ok {
+		t.Fatal("empty credential checked")
+	}
+}
