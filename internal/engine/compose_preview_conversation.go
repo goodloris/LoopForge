@@ -139,7 +139,7 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 	var out ConversationPreviewResult
 	if bound := composePreviewRepositories(run); len(bound) > 0 {
 		if !run.IsWorkspace() && (run.Status == "running" || run.Status == "queued") {
-			return ConversationPreviewResult{}, errors.New("对话借用的 LOOP 正在执行，请等它的「部署预览环境」节点，或先暂停 LOOP")
+			return ConversationPreviewResult{}, errors.New("对话借用的 LOOP 正在执行，请等它的「部署演示环境」节点，或先暂停 LOOP")
 		}
 		identity := resolveGitIdentity(e.repo, req.RequesterID)
 		// An empty message uses the push's default commit message rule.
@@ -189,7 +189,7 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 		if len(reasons) == 0 {
 			reasons = []string{"没有可部署的代码仓库"}
 		}
-		msg := "没有可发布的预览：" + strings.Join(reasons, "；")
+		msg := "没有可部署的演示环境：" + strings.Join(reasons, "；")
 		if busy > 0 && busy == len(out.Errors) {
 			return out, PreviewEnvBusyError{Message: msg}
 		}
@@ -244,7 +244,7 @@ func (e PreviewBranchChoiceError) Error() string {
 	for _, c := range e.Choices {
 		parts = append(parts, fmt.Sprintf("%s：工作区对应多个已推送分支（%s）", c.Name, strings.Join(c.Branches, "、")))
 	}
-	return strings.Join(parts, "；") + "。请为每个仓库选择要发布的分支后重新发布（preview_envs_deploy 传 body.branches：{仓库 ID: 分支}；只有一个仓库时也可传 body.branch）"
+	return strings.Join(parts, "；") + "。请为每个仓库选择要部署的分支后重新部署（preview_envs_deploy 传 body.branches：{仓库 ID: 分支}；只有一个仓库时也可传 body.branch）"
 }
 
 // conversationPushedTargets maps the agent's clones in the workspace to the

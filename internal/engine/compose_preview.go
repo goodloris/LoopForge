@@ -124,13 +124,13 @@ func envVersion(secret []byte) int64 {
 
 // Problem explains why compose previews are disabled; empty means enabled.
 func (c ComposePreviewConfig) Problem() string {
-	const off = "Compose 预览环境未启用："
+	const off = "演示环境未启用："
 	if !c.set() {
-		return off + "请平台管理员在「执行机器」页把一台以 --preview-host 接入的执行机器设为预览主机（或配置 AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID、AGENTFLOW_COMPOSE_PREVIEW_BASE_URL、AGENTFLOW_COMPOSE_PREVIEW_SECRET）"
+		return off + "请平台管理员在「执行机器」页把一台以 --preview-host 接入的执行机器设为演示主机（或配置 AGENTFLOW_COMPOSE_PREVIEW_RUNNER_ID、AGENTFLOW_COMPOSE_PREVIEW_BASE_URL、AGENTFLOW_COMPOSE_PREVIEW_SECRET）"
 	}
 	baseURL := "AGENTFLOW_COMPOSE_PREVIEW_BASE_URL"
 	if c.Source == ComposePreviewSourceSettings {
-		baseURL = "预览主机访问地址模板"
+		baseURL = "演示主机访问地址模板"
 	}
 	var missing []string
 	if c.RunnerID == "" {
@@ -233,13 +233,13 @@ func (e *Engine) composePreviewRunner(cfg ComposePreviewConfig) (domain.Runner, 
 	}
 	runner, ok := e.repo.Runner(cfg.RunnerID)
 	if !ok {
-		return domain.Runner{}, fmt.Errorf("预览执行机器 %s 未注册", cfg.RunnerID)
+		return domain.Runner{}, fmt.Errorf("演示主机 %s 未注册", cfg.RunnerID)
 	}
 	if reason := runner.ComposePreviewUnsupportedReason(); reason != "" {
 		return domain.Runner{}, errors.New(reason)
 	}
 	if runner.Status != domain.RunnerStatusOnline {
-		return domain.Runner{}, fmt.Errorf("预览执行机器 %s 当前不在线，请启动它后重试本节点", cfg.RunnerID)
+		return domain.Runner{}, fmt.Errorf("演示主机 %s 当前不在线，请启动它后重试本节点", cfg.RunnerID)
 	}
 	return runner, nil
 }
@@ -265,7 +265,7 @@ func (e *Engine) executeComposePreviewNode(ctx context.Context, runID string, no
 	var heads []domain.RunnerWorkBranchHead
 	if len(composePreviewRepositories(run)) > 0 {
 		if WorkspaceRunID(run) != run.ID {
-			fail(errors.New("「部署预览环境」不能放在子 LOOP 里：子 LOOP 共享父任务的工作区，请把预览节点放到父 LOOP 中所有改代码节点之后"))
+			fail(errors.New("「部署演示环境」不能放在子 LOOP 里：子 LOOP 共享父任务的工作区，请把演示环境节点放到父 LOOP 中所有改代码节点之后"))
 			return
 		}
 		identity := resolveGitIdentity(e.repo, run.ExecutionContext.ResponsibleUserID)
@@ -386,12 +386,12 @@ func (e *Engine) deployComposePreviews(ctx context.Context, run domain.Run, node
 		lines, failures = append(lines, deployed...), append(failures, failed...)
 	}
 	if len(failures) > 0 {
-		return "", fmt.Errorf("Compose 预览部署失败：%s", strings.Join(failures, "；"))
+		return "", fmt.Errorf("演示环境部署失败：%s", strings.Join(failures, "；"))
 	}
 	if len(lines) == 0 {
 		lines = append(lines, "- 没有可部署的代码仓库")
 	}
-	return "# 预览环境\n\n" + strings.Join(lines, "\n") + "\n", nil
+	return "# 演示环境\n\n" + strings.Join(lines, "\n") + "\n", nil
 }
 
 func (e *Engine) skipComposePreview(owner composePreviewOwner, rc domain.RepositoryContext, reason string) string {
@@ -428,7 +428,7 @@ func (e *Engine) deployComposePreviewTargets(ctx context.Context, owner composeP
 // stays out of it: lines reach node output, events, upstream handoff and
 // conversation tool results; project readers get it from the card.
 func composePreviewLine(name string, env domain.PreviewEnvironment) string {
-	return fmt.Sprintf("- %s：%s（%s，管理员账号 %s，密码见预览环境卡片）", name, env.URL, shortSHA(env.SHA), PreviewAdminUser)
+	return fmt.Sprintf("- %s：%s（%s，管理员账号 %s，密码见演示环境卡片）", name, env.URL, shortSHA(env.SHA), PreviewAdminUser)
 }
 
 // claimComposePreview checks that the pushed branch carries composeFile and
@@ -485,9 +485,9 @@ func (e *Engine) claimComposePreview(ctx context.Context, owner composePreviewOw
 		}
 		retry := "稍后重试本节点"
 		if owner.ConversationID != "" {
-			retry = "完成后再发布"
+			retry = "完成后再部署"
 		}
-		return composePreviewClaim{}, "", PreviewEnvBusyError{Message: fmt.Sprintf("预览环境 %s 正在%s，%s", envID, busy, retry)}
+		return composePreviewClaim{}, "", PreviewEnvBusyError{Message: fmt.Sprintf("演示环境 %s 正在%s，%s", envID, busy, retry)}
 	}
 	return composePreviewClaim{Env: env, Nonce: nonce, Target: t, ComposeFile: found}, "", nil
 }
@@ -565,9 +565,9 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 		if err == nil {
 			retry := "请重试本节点"
 			if owner.ConversationID != "" {
-				retry = "请重新发布"
+				retry = "请重新部署"
 			}
-			err = fmt.Errorf("预览环境 %s 在部署期间被其他操作接管，%s", envID, retry)
+			err = fmt.Errorf("演示环境 %s 在部署期间被其他操作接管，%s", envID, retry)
 		}
 	}
 	e.observe(owner.RunID, owner.NodeID, domain.TelemetryEvent{Category: "preview", Name: "preview.env." + env.Status, Phase: "finish", Message: rc.Name + " → " + env.URL, Attributes: map[string]any{"envId": envID, "sha": env.SHA}})
@@ -708,7 +708,7 @@ func (e *Engine) teardownPreviewEnvironment(ctx context.Context, env domain.Prev
 	var err error
 	switch {
 	case !ok:
-		err = fmt.Errorf("预览执行机器 %s 未注册", runnerID)
+		err = fmt.Errorf("演示主机 %s 未注册", runnerID)
 	case runner.ComposePreviewUnsupportedReason() != "":
 		err = errors.New(runner.ComposePreviewUnsupportedReason())
 	default:

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { api, sessionPath } from "./api.js";
+import { demoEnvLive, demoEnvRetentionText } from "./demo-envs.js";
 import "./preview-envs-panel.css";
 
-// Compose preview environments of a conversation. Mirrors the run and
+// Compose preview environments of a conversation, called 演示环境 in the
+// chat (demo-envs.js). Mirrors the run and
 // requirement cards of the management pages (web/app/preview-envs.js): status,
 // commit, branch, URL, the preview account password for project readers,
 // open through a one-time ticket (or directly with public access), destroy.
@@ -35,12 +37,13 @@ export function previewEnvDirectURL(env, publicAccess) {
   return publicAccess && env.status === "ready" && /^https?:\/\//.test(env.url || "") ? `${env.url}/` : "";
 }
 
-function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
+function PreviewEnvCard({ env, adminUser, retention, onChanged, readOnly, publicAccess }) {
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [label, tone] = PREVIEW_ENV_STATUS[env.status] || [env.status || "未知", "muted"];
-  const live = env.status !== "destroyed" && env.status !== "destroying";
+  const live = demoEnvLive(env);
+  const keep = live ? demoEnvRetentionText(retention) : "";
   const destroyLabel = readOnly ? "" : previewEnvDestroyLabel(env);
   const direct = previewEnvDirectURL(env, publicAccess);
   // The tab opens before the ticket request so popup blockers keep it.
@@ -55,7 +58,7 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
       else window.open(res.url, "_blank", "noopener");
     } catch (reason) {
       tab?.close();
-      setError(`打开预览失败：${reason.message}`);
+      setError(`打开演示环境失败：${reason.message}`);
     } finally {
       setWorking(false);
     }
@@ -95,7 +98,7 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
               <a href={direct} target="_blank" rel="noopener noreferrer" title={env.url}>
                 {env.url}
               </a>
-              <button type="button" className="preview-env-link" aria-label="复制预览链接" onClick={() => navigator.clipboard?.writeText(direct)}>
+              <button type="button" className="preview-env-link" aria-label="复制演示环境链接" onClick={() => navigator.clipboard?.writeText(direct)}>
                 复制
               </button>
             </>
@@ -108,8 +111,14 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
             <dt>凭据</dt>
             <dd>
               {env.credential.deleted ? <span className="muted">已删除的凭据</span> : env.credential.name}
-              {env.deployedByName ? <span className="muted"> · 由 {env.deployedByName} 发布</span> : null}
+              {env.deployedByName ? <span className="muted"> · 由 {env.deployedByName} 部署</span> : null}
             </dd>
+          </>
+        ) : null}
+        {keep ? (
+          <>
+            <dt>保留</dt>
+            <dd>{keep}</dd>
           </>
         ) : null}
         <dt>管理员账号</dt>
@@ -131,7 +140,7 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
           )}
         </dd>
       </dl>
-      {env.credentialStale && live ? <p className="preview-envs-notice">凭据已变更，重新发布后生效</p> : null}
+      {env.credentialStale && live ? <p className="preview-envs-notice">凭据已变更，重新部署后生效</p> : null}
       {env.lastError ? <p className="preview-env-error">{env.lastError}</p> : null}
       {error ? (
         <p className="preview-env-error" role="alert">
@@ -141,7 +150,7 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
       <div className="preview-env-actions">
         {env.status === "ready" && env.adminPassword ? (
           <button type="button" className="preview-env-primary" disabled={working} onClick={open}>
-            打开预览
+            打开
           </button>
         ) : null}
         {destroyLabel ? (
@@ -165,7 +174,7 @@ function PreviewEnvCard({ env, adminUser, onChanged, readOnly, publicAccess }) {
   );
 }
 
-// previewDeployBody is the publish request: branches maps repository ids to
+// previewDeployBody is the deploy request: branches maps repository ids to
 // the branch picked for each ambiguous repository.
 export function previewDeployBody(branches) {
   const picked = Object.fromEntries(Object.entries(branches || {}).filter(([, branch]) => branch));
@@ -227,7 +236,7 @@ function PreviewCredentialPicker({ sessionId, projectId, choice, canSelect, egre
     <div className="preview-env-credential">
       <label>
         <span>凭据</span>
-        <select aria-label="预览凭据" value={current} disabled={saving || !options} onChange={(e) => save(e.target.value)}>
+        <select aria-label="演示环境凭据" value={current} disabled={saving || !options} onChange={(e) => save(e.target.value)}>
           <option value="">不注入凭据</option>
           {current && !known ? <option value={current}>{previewCredentialLabel(choice)}</option> : null}
           {(options || []).map((c) => (
@@ -243,8 +252,8 @@ function PreviewCredentialPicker({ sessionId, projectId, choice, canSelect, egre
         </button>
       ) : null}
       <p className="preview-envs-notice">
-        只选择给预览准备的测试凭据：变量会进入预览容器，分支里的代码能读到它们。
-        {current && egressOff ? " 预览主机关闭了出站，容器无法访问外部服务。" : ""}
+        只选择给演示环境准备的测试凭据：变量会进入演示环境的容器，分支里的代码能读到它们。
+        {current && egressOff ? " 演示主机关闭了出站，容器无法访问外部服务。" : ""}
       </p>
       {error ? (
         <p className="preview-env-error" role="alert">
@@ -297,7 +306,7 @@ export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceR
     try {
       const res = await api(`${sessionPath(sessionId)}/preview-envs`, { method: "POST", body: JSON.stringify(previewDeployBody(branches)) });
       const extra = [...(res.skipped || []), ...(res.errors || [])];
-      setNotice({ tone: "ok", text: `已开始部署 ${res.items?.length || 0} 个预览环境，通常需要 2–7 分钟。${extra.length ? extra.join("；") : ""}` });
+      setNotice({ tone: "ok", text: `已开始部署 ${res.items?.length || 0} 个演示环境，通常需要 2–7 分钟。${extra.length ? extra.join("；") : ""}` });
     } catch (reason) {
       if (reason.data?.code === "branch_choice" && reason.data.choices?.length) {
         setChoices(reason.data.choices);
@@ -314,14 +323,14 @@ export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceR
   const pick = (repositoryId, branch) => {
     const next = { ...picked, [repositoryId]: branch };
     setPicked(next);
-    // One ambiguous repository: publish on the click, as before.
+    // One ambiguous repository: deploy on the click, as before.
     if (choiceList.length === 1) deploy(next);
   };
   const items = list?.items || [];
   const disabledReason = !workspaceRunId
     ? "本次会话还没有工作区"
     : list && list.enabled === false
-      ? list.reason || "本实例未启用 Compose 预览环境"
+      ? list.reason || "本实例未启用演示环境"
       : "";
   return (
     <div className="preview-envs-panel">
@@ -331,14 +340,14 @@ export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceR
             type="button"
             className="preview-env-primary"
             disabled={deploying || !!disabledReason}
-            title={disabledReason || "提交并推送工作区的工作分支后，部署为可访问的预览环境"}
+            title={disabledReason || "把本次对话推送的工作分支部署成可在线访问的演示环境"}
             onClick={() => deploy()}
           >
             <HarnessIcon name="globe" size={14} />
-            <span>{deploying ? "正在发布…" : "发布预览"}</span>
+            <span>{deploying ? "正在部署…" : "部署"}</span>
           </button>
         )}
-        <button type="button" className="preview-env-link" aria-label="刷新预览环境" onClick={load}>
+        <button type="button" className="preview-env-link" aria-label="刷新演示环境" onClick={load}>
           <HarnessIcon name="refresh" size={14} />
         </button>
       </div>
@@ -353,10 +362,10 @@ export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceR
         />
       ) : null}
       {choiceList.length ? (
-        <div className="preview-envs-choice" role="group" aria-label="选择要发布的分支">
-          <p className="preview-envs-notice">以下仓库有多个已推送分支，请为每个仓库选择要发布的分支：</p>
+        <div className="preview-envs-choice" role="group" aria-label="选择要部署的分支">
+          <p className="preview-envs-notice">以下仓库有多个已推送分支，请为每个仓库选择要部署的分支：</p>
           {choiceList.map((c) => (
-            <div key={c.repositoryId} className="preview-envs-choice-repo" role="radiogroup" aria-label={`${c.name} 要发布的分支`}>
+            <div key={c.repositoryId} className="preview-envs-choice-repo" role="radiogroup" aria-label={`${c.name} 要部署的分支`}>
               <span className="preview-envs-choice-name">{c.name}</span>
               <div className="preview-env-actions">
                 {c.branches.map((branch) => (
@@ -378,7 +387,7 @@ export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceR
           <div className="preview-env-actions">
             {choiceList.length > 1 ? (
               <button type="button" className="preview-env-primary" disabled={deploying || !allPicked} onClick={() => deploy(picked)}>
-                发布所选分支
+                部署所选分支
               </button>
             ) : null}
             <button
@@ -400,20 +409,20 @@ export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceR
         </p>
       ) : null}
       {!list ? (
-        <p className="preview-envs-empty">正在读取预览环境…</p>
+        <p className="preview-envs-empty">正在读取演示环境…</p>
       ) : list.error ? (
         <p className="preview-envs-empty" role="alert">
-          预览环境加载失败：{list.error}
+          演示环境加载失败：{list.error}
         </p>
       ) : !items.length ? (
         <p className="preview-envs-empty">
           {disabledReason ||
-            "还没有预览环境。让助手提交并推送工作分支后点「发布预览」，含 .loopool/preview/compose.yaml 的仓库会在这里出现一个环境。"}
+            "还没有演示环境。让助手提交并推送工作分支后点「部署」，含 .loopool/preview/compose.yaml 的仓库会在这里出现一个环境。"}
         </p>
       ) : (
         <div className="preview-env-list">
           {items.map((env) => (
-            <PreviewEnvCard key={env.id} env={env} adminUser={list.adminUser || "preview"} onChanged={load} readOnly={readOnly} publicAccess={!!list.public} />
+            <PreviewEnvCard key={env.id} env={env} adminUser={list.adminUser || "preview"} retention={list.retention?.[env.id]} onChanged={load} readOnly={readOnly} publicAccess={!!list.public} />
           ))}
         </div>
       )}

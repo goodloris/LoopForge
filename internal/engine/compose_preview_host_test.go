@@ -35,7 +35,7 @@ func TestComposePreviewSourcePriority(t *testing.T) {
 		t.Fatalf("after rotate = %+v", cfg)
 	}
 	// A settings problem names the page field, not an environment variable.
-	if p := (ComposePreviewConfig{RunnerID: "r", BaseURL: "http://fixed:8088", Secret: []byte(secret), Source: ComposePreviewSourceSettings}).Problem(); !strings.Contains(p, "预览主机访问地址模板") || strings.Contains(p, "AGENTFLOW_COMPOSE_PREVIEW_BASE_URL") {
+	if p := (ComposePreviewConfig{RunnerID: "r", BaseURL: "http://fixed:8088", Secret: []byte(secret), Source: ComposePreviewSourceSettings}).Problem(); !strings.Contains(p, "演示主机访问地址模板") || strings.Contains(p, "AGENTFLOW_COMPOSE_PREVIEW_BASE_URL") {
 		t.Fatalf("settings problem = %q", p)
 	}
 

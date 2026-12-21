@@ -940,7 +940,7 @@ function deliveryRepoFacts(issue,repos){
 // Compose preview environments of the requirement, shown once one exists.
 function issuePreviewEnvSectionHTML(data){
   if(!data?.previewEnvs?.items?.length)return '';
-  return `<div class="detail-section" data-issue-preview-envs><h3>预览环境<span class="sub">每个仓库一个，需求结束或 MR 合并后自动销毁</span></h3>${previewEnvCardsHTML(data.previewEnvs)}</div>`;
+  return `<div class="detail-section" data-issue-preview-envs><h3>演示环境<span class="sub">每个仓库一个，需求结束或 MR 合并后自动销毁</span></h3>${previewEnvCardsHTML(data.previewEnvs)}</div>`;
 }
 async function reloadIssuePreviewEnvs(issueId){
   const list=await fetchPreviewEnvs('issues',issueId);

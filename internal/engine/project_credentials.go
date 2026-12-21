@@ -50,12 +50,12 @@ func (e *Engine) ResolvePreviewCredentialEnv(ctx context.Context, task domain.Ru
 		return nil, "", nil
 	}
 	if task.Preview == nil || len(task.ProjectCredentialIDs) != 1 {
-		return nil, "", fmt.Errorf("预览任务的凭据绑定无效")
+		return nil, "", fmt.Errorf("演示环境任务的凭据绑定无效")
 	}
 	env, ok := e.repo.PreviewEnvironment(task.Preview.EnvID)
 	if !ok || env.Status != domain.PreviewEnvDeploying || env.RunnerID != runner.ID || task.RunnerID != runner.ID ||
 		env.CredentialID == "" || env.CredentialID != task.ProjectCredentialIDs[0] {
-		return nil, "", fmt.Errorf("预览环境的凭据选择已变化，请重新发布")
+		return nil, "", fmt.Errorf("演示环境的凭据选择已变化，请重新部署")
 	}
 	if reason := runner.PreviewCredentialsUnsupportedReason(); reason != "" {
 		return nil, "", errors.New(reason)
@@ -65,18 +65,18 @@ func (e *Engine) ResolvePreviewCredentialEnv(ctx context.Context, task domain.Ru
 		return nil, "", err
 	}
 	if !found {
-		return nil, "", fmt.Errorf("本次发布选定的预览凭据已删除，请在预览面板重新选择后发布")
+		return nil, "", fmt.Errorf("本次部署选定的演示环境凭据已删除，请在「演示」面板重新选择后部署")
 	}
 	if meta.Disabled {
-		return nil, "", fmt.Errorf("预览凭据「%s」已停用", meta.Name)
+		return nil, "", fmt.Errorf("演示环境凭据「%s」已停用", meta.Name)
 	}
 	project, found := e.repo.Project(env.ProjectID)
 	user, signedIn := e.repo.User(env.DeployedBy)
 	if !found || !signedIn {
-		return nil, "", fmt.Errorf("预览的发布人已无权使用项目凭据")
+		return nil, "", fmt.Errorf("演示环境的部署人已无权使用项目凭据")
 	}
 	if use, _ := domain.ProjectCredentialAccess(project, user.ID, e.repo.IsPlatformAdmin(user.LoginName)); !use {
-		return nil, "", fmt.Errorf("发布人 %s 已无权使用项目凭据「%s」", user.LoginName, meta.Name)
+		return nil, "", fmt.Errorf("部署人 %s 已无权使用项目凭据「%s」", user.LoginName, meta.Name)
 	}
 	values, meta, err := e.repo.ResolvePreviewCredentialEnv(ctx, env.ProjectID, env.CredentialID)
 	if err != nil {

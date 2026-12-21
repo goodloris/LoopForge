@@ -96,7 +96,7 @@ func ValidatePreviewCredentialVariable(name string) error {
 	key := strings.ToUpper(name)
 	for _, reserved := range PreviewPlatformVariables {
 		if key == reserved {
-			return fmt.Errorf("环境变量名 %s 由预览环境保留", name)
+			return fmt.Errorf("环境变量名 %s 由演示环境保留", name)
 		}
 	}
 	return nil

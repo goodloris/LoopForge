@@ -89,5 +89,5 @@ func (r Runner) PreviewHostBlocker() string {
 	if version == "" {
 		version = "未知"
 	}
-	return fmt.Sprintf("执行机器版本 %s 过低，需升级至 %s 及以上才能设为预览主机", version, RunnerVersionComposePreview)
+	return fmt.Sprintf("执行机器版本 %s 过低，需升级至 %s 及以上才能设为演示主机", version, RunnerVersionComposePreview)
 }
