@@ -57,11 +57,11 @@ func TestRunnerTaskCarriesFeishuForNewRunnersOnly(t *testing.T) {
 		if err := e.repo.PutRunner(r); err != nil {
 			t.Fatal(err)
 		}
-		run := cvERunnerRun("feishu-run-"+r.ID, r.ID)
+		run := leaseRunnerDispatch(t, e, cvERunnerRun("feishu-run-"+r.ID, r.ID))
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		var warned bool
-		_, _ = e.dispatchRunnerTask(ctx, r.ID, run, node, sb, "workspace", domain.ExecutorDefinition{ID: "kiro", Kind: "kiro"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, func(event domain.TelemetryEvent) {
+		_, _ = e.dispatchRunnerTask(ctx, r.ID, run, run.Generation, node, sb, "workspace", domain.ExecutorDefinition{ID: "kiro", Kind: "kiro"}, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, func(event domain.TelemetryEvent) {
 			warned = warned || event.Name == "feishu.unavailable"
 		})
 		var task *domain.RunnerTask

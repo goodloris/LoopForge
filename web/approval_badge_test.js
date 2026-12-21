@@ -11,9 +11,10 @@ function source(name) {
 }
 function badgeContext(api) {
   const badge = {hidden: true, textContent: ''};
-  const context = {badge, state: {currentUser: null, data: {runs: []}}, $: sel => sel === '#approvalNavBadge' ? badge : null, scopedRuns: r => r, isPlatformAdmin: () => false, runProjectId: r => r?.executionContext?.projectId || '', api};
+  const context = {badge, state: {currentUser: null, data: {runs: []}}, $: sel => sel === '#approvalNavBadge' ? badge : null, scopedRuns: r => r, isPlatformAdmin: () => false, lfT: zh => zh, runProjectId: r => r?.executionContext?.projectId || '', api};
   vm.createContext(context);
-  for (const name of ['approvalItems', 'approvalUserId', 'approvalAssignedToMe', 'approvalProjectAccess', 'approvalReadOnly', 'approvalActionableCount', 'updateApprovalBadge', 'preloadApprovalBadge']) vm.runInContext(source(name), context);
+  for (const name of ['approvalItems', 'approvalUserId', 'approvalGateApprovers', 'approvalAssignedToMe', 'approvalProjectAccess', 'approvalReadOnly', 'approvalActionableCount', 'updateApprovalBadge', 'preloadApprovalBadge',
+    'waitingNodeId', 'nodeApprovers', 'approversDesignated', 'approverUserIds', 'approverRoles', 'approverRoleOptions', 'approversAllow', 'runWriteProjectId']) vm.runInContext(source(name), context);
   return context;
 }
 const waitingRun = {id: 'r1', status: 'waiting', workflowId: 'wf', nodes: {n: {status: 'waiting_approval'}}};

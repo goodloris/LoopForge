@@ -61,10 +61,10 @@ func TestRunnerTerminalDispatchResults(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := cvETerminalEngine(t, tc.status, "finished", tc.errText, tc.exit)
 			sb := &runEnvironment{sandbox: &cvESandbox{id: "sb", workspace: t.TempDir()}}
-			run := cvERunnerRun("dispatch-"+tc.name, "runner-terminal")
+			run := leaseRunnerDispatch(t, e, cvERunnerRun("dispatch-"+tc.name, "runner-terminal"))
 			node := domain.WorkflowNode{ID: "node", Type: "agent"}
 			ex := domain.ExecutorDefinition{Kind: "codex"}
-			got, err := e.dispatchRunnerTask(context.Background(), "runner-terminal", run, node, sb, sb.Workspace(), ex, domain.AgentDefinition{}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, func(domain.TelemetryEvent) {})
+			got, err := e.dispatchRunnerTask(context.Background(), "runner-terminal", run, run.Generation, node, sb, sb.Workspace(), ex, domain.AgentDefinition{}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{}, func(domain.TelemetryEvent) {})
 			if tc.wantErr == "" {
 				if err != nil || got != "finished" {
 					t.Fatalf("result=%q err=%v", got, err)
@@ -99,8 +99,8 @@ func TestRunnerScriptAndCommandTerminalResults(t *testing.T) {
 		t.Run("script-"+status, func(t *testing.T) {
 			e, _ := cvETerminalEngine(t, status, "script-output", "", nil)
 			sb := &runEnvironment{sandbox: &cvESandbox{id: "sb", workspace: t.TempDir()}}
-			run := cvERunnerRun("script-"+status, "runner-terminal")
-			got, err := e.dispatchRunnerScript(context.Background(), "runner-terminal", run, "node", sb.Workspace(), "python", "print(1)", "", nil, sb, "", "", "", domain.AgentAssetBundle{}, func(domain.TelemetryEvent) {})
+			run := leaseRunnerDispatch(t, e, cvERunnerRun("script-"+status, "runner-terminal"))
+			got, err := e.dispatchRunnerScript(context.Background(), "runner-terminal", run, run.Generation, "node", sb.Workspace(), "python", "print(1)", "", nil, sb, "", "", "", domain.AgentAssetBundle{}, func(domain.TelemetryEvent) {})
 			if status == domain.RunnerTaskSuccess {
 				if err != nil || got != "script-output" {
 					t.Fatalf("result=%q err=%v", got, err)
@@ -111,7 +111,8 @@ func TestRunnerScriptAndCommandTerminalResults(t *testing.T) {
 		})
 		t.Run("command-"+status, func(t *testing.T) {
 			e, _ := cvETerminalEngine(t, status, "command-output", "", nil)
-			got, err := e.dispatchRunnerCommand(context.Background(), "runner-terminal", "run-command", "gate", "/workspace", "true", func(domain.TelemetryEvent) {})
+			run := leaseRunnerDispatch(t, e, cvERunnerRun("run-command", "runner-terminal"))
+			got, err := e.dispatchRunnerCommand(context.Background(), "runner-terminal", run.ID, run.Generation, "gate", "/workspace", "true", func(domain.TelemetryEvent) {})
 			if status == domain.RunnerTaskSuccess {
 				if err != nil || got != "command-output" {
 					t.Fatalf("result=%q err=%v", got, err)
@@ -235,14 +236,14 @@ func TestRunnerMaxTurnsAfterSubmitKeepsReportedGateResult(t *testing.T) {
 		}
 	})
 	sb := &runEnvironment{sandbox: &cvESandbox{id: "sb", workspace: t.TempDir()}}
-	run := cvERunnerRun("runner-max-turns", "runner-turns")
+	run := leaseRunnerDispatch(t, e, cvERunnerRun("runner-max-turns", "runner-turns"))
 	node := domain.WorkflowNode{ID: "implement", Type: "agent"}
 	ex := domain.ExecutorDefinition{Kind: "kiro"}
 	dispatch := func(outputs *domain.RunnerTaskOutputs, resume string) (*reportedOutputs, error) {
 		t.Helper()
 		next = outputs
 		reported := sb.beginReportedOutputs(node.ID, nil)
-		_, err := e.dispatchRunnerTask(context.Background(), "runner-turns", run, node, sb, sb.Workspace(), ex, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: gatePath, ResumeSessionID: resume, DisableBrowser: true}, func(domain.TelemetryEvent) {})
+		_, err := e.dispatchRunnerTask(context.Background(), "runner-turns", run, run.Generation, node, sb, sb.Workspace(), ex, domain.AgentDefinition{ID: "a"}, domain.AgentAssetBundle{}, "prompt", "inv", runtime.InvocationOptions{GateResultPath: gatePath, ResumeSessionID: resume, DisableBrowser: true}, func(domain.TelemetryEvent) {})
 		if errors.Is(err, runtime.ErrMaxTurns) || domain.RunRecoveryForError(err) != domain.RunRecoveryRetryDecision {
 			t.Fatalf("runner max turns error=%v recovery=%q; want a rebuilt retry-decision error", err, domain.RunRecoveryForError(err))
 		}
