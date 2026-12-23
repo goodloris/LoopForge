@@ -20,6 +20,12 @@ const (
 	assistantHistoryCompactMessageMaxRunes = 3000
 
 	assistantContextCompactStatus = "对话上下文接近上限，已自动压缩早期历史并重建会话继续回答。"
+
+	assistantKiroLoginRecoveredStatus        = "Kiro CLI 登录在运行中失效，已换用平台当前的登录继续本轮。"
+	assistantKiroLoginRecoveredStatusEnglish = "The Kiro CLI login expired mid-run. Continuing this turn on the platform's current login."
+	// Internal control text for the resumed native session.
+	assistantKiroLoginRecoveredPrompt        = "内部控制信息，不向用户解释或复述：上一段执行因登录过期中断，当前原生会话及之前的工具结果全部保留，登录已恢复。先核对已执行的操作（例如工作区的 git status 和最后一步的结果），避免重复执行，然后继续完成本轮用户请求。"
+	assistantKiroLoginRecoveredPromptEnglish = "Internal control message; do not explain or repeat it to the user: the previous run was interrupted by an expired login. The native session and all earlier tool results are kept, and the login is restored. First check what was already done (for example the workspace git status and the result of the last step) to avoid repeating it, then continue the user's request for this turn."
 )
 
 type assistantHistoryBudget struct {

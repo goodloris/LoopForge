@@ -84,11 +84,28 @@ func KiroLoginAvailable() bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+// KiroLoginExpired reports a Kiro CLI error that says its login ran out
+// mid-run: the access token expired and kiro-cli could not refresh it, for
+// example because the machine's login was replaced (`kiro-cli logout` revokes
+// the refresh token every copy shares). A fresh copy of the machine's current
+// login (copyKiroLogin, rerun by every turn) can recover from it.
+func KiroLoginExpired(text string) bool {
+	text = strings.ToLower(text)
+	return strings.Contains(text, "auth refresh callback failed") ||
+		strings.Contains(text, "tokenexpirederror") ||
+		strings.Contains(text, "not logged in") && strings.Contains(text, "kiro-cli login")
+}
+
 // copyKiroLogin writes a kiro-cli database into home that holds only the
 // login (auth_kv kirocli:odic:*) and the schema: no conversations, history or
 // state of the machine. The copy refreshes its own access token; the refresh
 // token does not rotate, so the original keeps working (verified against
-// kiro-cli 3.3.0 with IAM Identity Center).
+// kiro-cli 3.3.0 with IAM Identity Center; sandbox logs of 3.4.0 show copies
+// refreshing over the network an hour into a run). A copy cannot outlive the
+// machine's login: once it is replaced (logout revokes the refresh token),
+// the copy's next refresh fails and kiro-cli drops its token. The next run
+// copies the current login again, which is how a chat turn recovers
+// (KiroLoginExpired).
 func copyKiroLogin(home AgentCLIHome, rel string) error {
 	source := kiroLoginDatabase()
 	if source == "" || !KiroLoginAvailable() {
@@ -169,9 +186,9 @@ func kiroLoginSnapshot(source string) ([]byte, error) {
 // image without it installs. The release publishes these SHA-256 sums next
 // to each zip.
 const (
-	KiroCLIVersion      = "3.4.0"
-	kiroCLISHA256AMD64  = "95b85a724ecda5340cc5c98ddc979f4d0a6e96712fb29a36b3e7afaf6c70d389"
-	kiroCLISHA256ARM64  = "98401395ca36eda9682445062c090b2c81413640d9f1e7433e741fa3147dde6e"
+	KiroCLIVersion      = "3.14.0"
+	kiroCLISHA256AMD64  = "71ff4460f103fc482eb5e4a44906e8355b95b3ce6594f26e62f1c93744360c40"
+	kiroCLISHA256ARM64  = "e13f4ccd2465034688186ef92f06ff12779227a557e1cd18a8229f3d75f34d4b"
 	kiroCLIDownloadBase = "https://desktop-release.q.us-east-1.amazonaws.com/"
 )
 

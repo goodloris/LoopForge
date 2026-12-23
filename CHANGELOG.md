@@ -2,6 +2,12 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased
+
+- **Kiro CLI 3.14.0** (#122). The image and the release a sandbox installs on first use move from kiro-cli 3.4.0 to 3.14.0 (SHA-256 checked as before). Rechecked on 3.14.0: `KIRO_HOME`, the read-root deny rule, and the PreToolUse hook (only exit 2 blocks).
+- **A Kiro chat turn survives an expired login** (#122). When the copy of the login a turn runs on can no longer be refreshed (for example after `kiro-cli logout` or a new `kiro-cli login` on the machine), the turn resumes its native session once on a fresh copy of the machine's current login instead of failing. The diagnostics record `cli.auth_recovered`. A second expiry in the same turn fails as `EXECUTOR_LOGIN_EXPIRED` (「Kiro CLI 登录已失效」) with what to do, instead of the generic `GENERATION_FAILED`.
+- Kiro CLI no longer prefixes every error with its running-as-root warning: the private `KIRO_HOME` sets `app.warnOnElevatedPrivileges` to false.
+
 ## 0.17.0 — Upstream v0.4.6 sync, demo environments and LOOP demo credentials
 
 Released: 2026-12-21

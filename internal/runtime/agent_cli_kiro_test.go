@@ -700,14 +700,15 @@ func TestKiroWrapperNeverRunsFromHome(t *testing.T) {
 	}
 }
 
-// Every Kiro run sees all MCP tools directly: tool search stays off.
+// Every Kiro run sees all MCP tools directly: tool search stays off. The root
+// warning stays off too, so it does not prefix every reported error.
 func TestKiroDisablesToolSearch(t *testing.T) {
 	root := t.TempDir()
 	if _, _, err := ApplyAgentCLICredential(AgentCLIKiro, ProviderCredential{}, AgentCLIOptions{}, HostAgentCLIHome(root), "/h", []string{"kiro-cli"}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, ".kiro", "settings", "cli.json"))
-	if err != nil || !strings.Contains(string(data), `"toolSearch.enabled":false`) {
+	if err != nil || !strings.Contains(string(data), `"toolSearch.enabled":false`) || !strings.Contains(string(data), `"app.warnOnElevatedPrivileges":false`) {
 		t.Fatalf("cli.json = %s, %v", data, err)
 	}
 }

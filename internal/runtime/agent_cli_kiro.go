@@ -206,14 +206,16 @@ func (k *kiroStream) translate(s *ClaudeStream, raw map[string]any) []string {
 // platform that only mounts the login (AGENTFLOW_KIRO_DATA_DIR), Kiro runs on
 // a copy of just the login (copyKiroLogin) with HOME the private HOME, so no
 // sandboxed agent can read the machine's conversations or write its login.
-// KIRO_HOME is undocumented; it was verified against kiro-cli 3.3.0 and 3.4.0.
+// KIRO_HOME is undocumented; it was verified against kiro-cli 3.3.0, 3.4.0 and 3.14.0.
 func applyKiroLogin(options AgentCLIOptions, home AgentCLIHome, homeEnv string, argv []string) ([]string, map[string]string, error) {
 	env := map[string]string{"KIRO_HOME": homeEnv + "/.kiro", "KIRO_NO_AUTO_UPDATE": "1"}
 	// Tool search hides MCP tool schemas behind tool_load once they pass a
 	// size threshold, and a model then sometimes reports a platform tool
 	// such as submit_assistant_reply as unavailable. Rewritten every run,
-	// so a workspace turn cannot change it.
-	if err := writeAgentCLIFile(home, ".kiro/settings/cli.json", []byte(`{"toolSearch.enabled":false}`)); err != nil {
+	// so a workspace turn cannot change it. Sandboxes and the platform
+	// container run as root; the root warning kiro-cli prints for that would
+	// otherwise prefix every error the platform reports.
+	if err := writeAgentCLIFile(home, ".kiro/settings/cli.json", []byte(`{"toolSearch.enabled":false,"app.warnOnElevatedPrivileges":false}`)); err != nil {
 		return nil, nil, err
 	}
 	if err := writeKiroReadRoots(home, options.ReadRoots); err != nil {
@@ -453,7 +455,7 @@ const kiroPermissionsRel = ".kiro/settings/permissions.yaml"
 // user-scope permission policy, or removes a policy an earlier run left. A
 // deny wins over --trust-tools, which otherwise trusts reads anywhere on
 // disk; Kiro's own workspace-escape rule refuses symlinks that leave the
-// workspace. Verified against kiro-cli 3.4.0: absolute paths outside the
+// workspace. Verified against kiro-cli 3.4.0 and 3.14.0: absolute paths outside the
 // roots are refused, read, grep and glob inside them still work. The
 // agent profile's toolsSettings.allowedPaths is not enforced by V3.
 // ponytail: roots are glob patterns, so a root containing *?[]{} would be

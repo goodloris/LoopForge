@@ -159,6 +159,8 @@ func AnalyzeAssistantDiagnostics(d *AssistantDiagnostics, languages ...locale.La
 				switch d.Failure.Code {
 				case "AUTHENTICATION_FAILED", "PERMISSION_DENIED", "RATE_LIMITED", "QUOTA_EXCEEDED", "UPSTREAM_UNAVAILABLE":
 					a.Unknowns = appendUniqueDiagnostic(a.Unknowns, lang.Text("上游拒绝或服务异常已被观察到；账号配置、限流规则及服务内部原因需要上游记录确认。", "A provider rejection or error was observed. Check provider logs for account settings, rate limits, or service details."))
+				case "EXECUTOR_LOGIN_EXPIRED":
+					a.NextSteps = appendUniqueDiagnostic(a.NextSteps, lang.Text("执行器订阅登录在运行中失效且换用最新登录续跑后仍失败：在平台主机上运行 kiro-cli whoami 确认登录，必要时重新 kiro-cli login。", "The executor's subscription login expired mid-run and a retry on the current login also failed. Run kiro-cli whoami on the platform host and sign in again with kiro-cli login if needed."))
 				case "NETWORK_ERROR":
 					a.Unknowns = appendUniqueDiagnostic(a.Unknowns, lang.Text("连接失败的具体网络节点或代理原因未被 CLI 暴露。", "The CLI did not identify the network component or proxy that caused the connection failure."))
 				case "CLI_EXIT_NONZERO", "MISSING_RESULT", "GENERATION_FAILED":

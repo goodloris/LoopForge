@@ -79,9 +79,9 @@ RUN case "${TARGETARCH:-amd64}" in \
 # makes kiro-cli unpack it without a login and then exit. Without
 # KIRO_NO_AUTO_UPDATE the unpack run replaced the pinned binary with the
 # latest release, leaving it beside a runtime of the pinned version.
-ARG KIRO_CLI_VERSION=3.4.0
-ARG KIRO_CLI_SHA256_AMD64=95b85a724ecda5340cc5c98ddc979f4d0a6e96712fb29a36b3e7afaf6c70d389
-ARG KIRO_CLI_SHA256_ARM64=98401395ca36eda9682445062c090b2c81413640d9f1e7433e741fa3147dde6e
+ARG KIRO_CLI_VERSION=3.14.0
+ARG KIRO_CLI_SHA256_AMD64=71ff4460f103fc482eb5e4a44906e8355b95b3ce6594f26e62f1c93744360c40
+ARG KIRO_CLI_SHA256_ARM64=e13f4ccd2465034688186ef92f06ff12779227a557e1cd18a8229f3d75f34d4b
 ENV KIRO_RUNTIME_DIR=/opt/kiro-runtime
 RUN case "${TARGETARCH:-amd64}" in \
       amd64) arch=x86_64 sum="${KIRO_CLI_SHA256_AMD64}" ;; \

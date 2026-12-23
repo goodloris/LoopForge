@@ -641,6 +641,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			// drains output and lets each CLI commit tool results to its native
 			// journal before the next process is allowed to resume that journal.
 			restarted := false
+			// One retry per turn on a fresh copy of the machine's Kiro login
+			// (copyKiroLogin runs again for the next process).
+			kiroLoginRetried := false
 			compactLevel := 0
 			reportSkillLinks := func(paths []string) {
 				reportRemovedConversationSkillLinks(ctx, u, paths, toolSession.Notify)
@@ -756,6 +759,22 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					// session in the old mode. The next phase resumes the journal.
 					assistantDiagnosticsFrom(ctx).platform("cli.handoff_phase_error", "交接已开始，旧阶段异常结束："+err.Error()+"；继续交接", u)
 					err = nil
+				}
+				if err != nil && ctx.Err() == nil && !kiroLoginRetried && turnEngine == runtime.AgentCLIKiro && !runnerLogin && runtime.KiroLoginExpired(err.Error()) {
+					// The copied login could not be refreshed mid-run, for
+					// example because the machine's login was replaced. The
+					// next process gets a copy of the current login; work done
+					// so far is in the native journal, so resume it.
+					kiroLoginRetried = true
+					assistantDiagnosticsFrom(ctx).platform("cli.auth_recovered", "Kiro CLI 登录在运行中失效（"+err.Error()+"），换用平台当前的登录续接本轮", u)
+					toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: req.language.Text(assistantKiroLoginRecoveredStatus, assistantKiroLoginRecoveredStatusEnglish)})
+					if progressed.Load() {
+						resume = true
+						nativeContinuationReady = true
+						prompt = req.language.Text(assistantKiroLoginRecoveredPrompt, assistantKiroLoginRecoveredPromptEnglish)
+					}
+					switches--
+					continue
 				}
 				if req.workspaceMode && !progressed.Load() && assistantWorkspaceStartupFailed(ctx, err) {
 					toolSession.workspaceStartFailed.Store(true)
