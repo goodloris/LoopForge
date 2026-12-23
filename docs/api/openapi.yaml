@@ -6585,6 +6585,11 @@ components:
         status:
           type: string
           enum: [backlog, todo, in_progress, in_review, done, blocked, cancelled, closed]
+        closeSource:
+          type: string
+          enum: [manual, external]
+          readOnly: true
+          description: How a closed issue was closed. external means its tracker closed it. Empty on older manually closed issues.
         priority:
           type: string
         assigneeType:
@@ -6598,6 +6603,18 @@ components:
         workflowId:
           type: string
           description: LOOP to deliver the requirement with; empty binds the project default LOOP. To deliver without any LOOP, set sopMode to none instead.
+        workflowDefaulted:
+          type: boolean
+          readOnly: true
+          description: Server-managed. True when workflowId was filled in from the project default on save rather than chosen for this issue; a trigger job that prefers the issue's LOOP ignores a defaulted one.
+        playbookId:
+          type: string
+          description: Project playbook (named LOOP combination) this requirement uses. Empty on edits keeps the stored playbook; an unknown ID falls back to the project default playbook.
+        sopBindings:
+          type: array
+          description: Optional per-issue override of the playbook's LOOP chain. Omitted or null inherits the playbook steps and keeps a stored override on edits. Duplicate or empty workflowId entries are dropped and order is renumbered from 1.
+          items:
+            $ref: "#/components/schemas/IssueSOPBinding"
         sopMode:
           type: string
           enum: ["", none, sop]
@@ -6614,6 +6631,28 @@ components:
           type: object
           additionalProperties: {type: string}
           description: Existing work branches keyed by bound repository ID; overrides baseBranch. Empty or unlisted branches create new branches. Omitted preserves selections for retained repositories on edits; an empty object clears all selections.
+        executionRunnerId:
+          type: string
+          description: Execution machine that runs this requirement's LOOPs, ahead of step and role bindings. It must be shared with the project, otherwise the save returns 403. Omitted keeps the stored machine on edits; an empty string clears it so step and role bindings apply.
+        parentId:
+          type: string
+          description: Parent requirement ID in the same project. A parent is the integration acceptance of its children and cannot start a LOOP until every child has completed; a cancelled child no longer blocks it. A requirement cannot be placed under itself or its own descendants (400). Omitted keeps the stored parent on edits; an empty string clears it.
+        dependsOn:
+          type: array
+          maxItems: 50
+          items: {type: string}
+          description: IDs of requirements in the same project that must complete (done, closed or completed) before this one may start a LOOP. Duplicates and blanks are dropped. A missing requirement, the requirement itself, or a cycle such as "#2 → #4 → #2" returns 400; dispatching with unfinished prerequisites, including cancelled ones, returns 409. Omitted keeps the stored list on edits; an empty array clears it.
+        autoDispatch:
+          type: boolean
+          description: When true, the platform checks every 30 seconds and starts the bound LOOP once every dependsOn entry and, for a parent, every child has completed. Such tasks have triggerOrigin dependency. Omitted keeps the stored value on edits; false turns it off.
+        tapdId:
+          type: string
+          pattern: "^[0-9]*$"
+          description: Optional metrics-only TAPD link for a platform-created requirement. It creates no tracker binding and no write-back. Only digits are accepted, and synced issues (externalRef, source tapd or gongfeng, or syncTarget set) reject it with 400. Omitted keeps the stored value on edits.
+        conversationSessionId:
+          type: string
+          readOnly: true
+          description: Conversation that identified and created this requirement while changing code without a LOOP. Clients cannot set or move it.
         latestTaskId:
           type: string
         automationState:
@@ -6658,6 +6697,12 @@ components:
           enum: [local, gongfeng, tapd]
         externalRef:
           $ref: "#/components/schemas/ExternalRef"
+        operations:
+          type: array
+          readOnly: true
+          description: The requirement's audit trail (create, edit, close, reopen, dispatch), newest 200 entries. List responses omit each entry's changes; the detail response includes them. Ignored on writes.
+          items:
+            $ref: "#/components/schemas/IssueOperation"
         createdAt:
           type: string
           format: date-time
@@ -6666,6 +6711,74 @@ components:
           type: string
           format: date-time
           readOnly: true
+    IssueSOPBinding:
+      type: object
+      description: One step in a requirement's LOOP chain.
+      required: [workflowId]
+      properties:
+        id:
+          type: string
+          description: Step ID referenced by other steps' dependsOn. Defaults to sop-<workflowId>.
+        workflowId:
+          type: string
+        order:
+          type: integer
+          description: Position in the chain. Values of 0 or less follow the list order; the server renumbers steps from 1.
+        assigneeUserId:
+          type: integer
+          format: int64
+        dependsOn:
+          type: array
+          items: {type: string}
+          description: Step IDs in the same chain that must finish first. Unknown IDs and self-references are dropped.
+        handoff:
+          type: array
+          items: {type: string}
+          description: Artifacts this step is expected to hand to the next one.
+    IssueOperation:
+      type: object
+      description: One user-visible action on a requirement.
+      required: [at, action]
+      properties:
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+          description: Platform account that acted, and whose permissions were used.
+        actorUserId:
+          type: integer
+          format: int64
+        actorChannel:
+          type: string
+          description: IM channel kind (for example wecom, feishu, dingtalk) when a chat Bot asked for the action; empty for actions on the platform itself.
+        actorSender:
+          type: string
+          description: Sender ID in actorChannel.
+        actorSenderName:
+          type: string
+          description: Sender display name at the time of the action, when the channel reports one.
+        action:
+          type: string
+        detail:
+          type: string
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/IssueFieldChange"
+    IssueFieldChange:
+      type: object
+      required: [field, before, after]
+      properties:
+        field:
+          type: string
+        before:
+          type: string
+        after:
+          type: string
+        truncated:
+          type: boolean
+          description: True when before or after exceeded 4096 characters and both hold an excerpt around the change.
     ClarificationAssessment:
       type: object
       description: Optional AI clarification state. It carries no score and never gates LOOP dispatch.
