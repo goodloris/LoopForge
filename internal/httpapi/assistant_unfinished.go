@@ -245,3 +245,42 @@ func replyMessageText(content string) string {
 	}
 	return reply.Message
 }
+
+// steeredReplyNote is what a turn that a steer interrupted before it wrote
+// any reply text shows instead of an empty bubble (#123): that it was
+// interrupted, and the step it was on.
+func steeredReplyNote(activity []domain.AssistantActivityEvent) string {
+	for i := len(activity) - 1; i >= 0; i-- {
+		if activity[i].Kind != "tool" {
+			continue
+		}
+		step := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(activity[i].Text, "正在调用 "), "Calling "))
+		if step == "" {
+			step = strings.TrimSpace(activity[i].Tool)
+		}
+		if step != "" {
+			return "已被插话打断，未输出回复（当时正在执行：" + truncateRunes(step, 160) + "）"
+		}
+	}
+	return "已被插话打断，未输出回复"
+}
+
+// markSteeredWithoutReply gives a steered transcript without reply text the
+// interruption note as its text and marks it unfinished; one with text is
+// returned unchanged.
+func markSteeredWithoutReply(message domain.AssistantMessage) domain.AssistantMessage {
+	var payload map[string]any
+	if json.Unmarshal([]byte(message.Content), &payload) != nil {
+		return message
+	}
+	if text, _ := payload["message"].(string); strings.TrimSpace(text) != "" {
+		return message
+	}
+	note := steeredReplyNote(message.Activity)
+	payload["message"] = note
+	message.Content = jsonObject(payload)
+	if message.Unfinished == "" {
+		message.Unfinished = note
+	}
+	return message
+}

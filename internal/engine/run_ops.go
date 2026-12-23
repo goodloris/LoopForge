@@ -175,13 +175,10 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
 	}
+	if err := approveCheck(r, nodeID); err != nil {
+		return err
+	}
 	n := r.Nodes[nodeID]
-	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
-		return fmt.Errorf("node is not waiting for approval")
-	}
-	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
-		return fmt.Errorf("%s", lang.Text("节点执行失败，请先恢复执行", "This step failed; recover the run before approving."))
-	}
 	wf := workflowForRun(e.repo, r)
 	var routeDecision *domain.RouteDecision
 	if n.GateResult != nil {
@@ -226,6 +223,86 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 	return e.persistControlDecision(runID, r, true)
 }
 
+// passCheck reports whether nodeID of r (the resume node when empty) can be
+// passed by hand. It returns the resolved node and whether it is a hard
+// script a human paused mid-execution. Pass and the assistant's draft
+// preflight (CheckPass) share it.
+func passCheck(r domain.Run, wf domain.WorkflowDefinition, nodeID string) (string, bool, error) {
+	lang := locale.Language(r.ExecutionContext.Language)
+	if nodeID == "" {
+		nodeID = resumeNodeID(r)
+	}
+	n := r.Nodes[nodeID]
+	if n == nil {
+		return nodeID, false, fmt.Errorf("pass node not found")
+	}
+	// A hard script parked at waiting_approval because a human paused the
+	// run mid-execution (see nodeCancelled/pauseAt) can also be passed
+	// manually: resuming would just re-run the script from scratch, which
+	// doesn't help when it's stuck on something a retry can't fix.
+	pausedScript := r.Status == "waiting" && r.PauseRequested && n.Status == "waiting_approval"
+	if !pausedScript {
+		if isLiveStatus(r.Status) {
+			return nodeID, false, fmt.Errorf("run is still active")
+		}
+		if r.Status != "failed" || n.Status != "failed" {
+			return nodeID, false, fmt.Errorf("only a failed node on a failed run can be passed")
+		}
+	}
+	var def domain.WorkflowNode
+	found := false
+	for _, node := range wf.Nodes {
+		if node.ID == nodeID {
+			def, found = node, true
+			break
+		}
+	}
+	if !found || !isScriptNode(def) {
+		return nodeID, false, fmt.Errorf("only a failed script node can be passed")
+	}
+	for _, edge := range wf.Edges {
+		if edge.Source == nodeID && edge.Condition != nil && n.RouteDecision == nil {
+			return nodeID, false, fmt.Errorf(lang.Text("节点 %s 尚无有效路由决策，请重试节点而不是手动通过", "Step %s has no valid routing decision yet. Retry the step instead of passing it manually."), nodeID)
+		}
+	}
+	return nodeID, pausedScript, nil
+}
+
+// approveCheck reports whether nodeID of r is waiting at a gate that a
+// human can approve now. Approve and CheckApprove share it.
+func approveCheck(r domain.Run, nodeID string) error {
+	lang := locale.Language(r.ExecutionContext.Language)
+	n := r.Nodes[nodeID]
+	if n == nil || n.Status != "waiting_approval" || (!r.AcceptsApproval() && !stalePauseAtGate(r, n)) {
+		return fmt.Errorf("node is not waiting for approval")
+	}
+	if n.RecoveryKind() != "" || n.AwaitingRetryDecision() {
+		return fmt.Errorf("%s", lang.Text("节点执行失败，请先恢复执行", "This step failed; recover the run before approving."))
+	}
+	return nil
+}
+
+// CheckPass is Pass's precondition on the run's current state, without
+// changing it: the assistant uses it to drop a runs_pass draft that would
+// fail once confirmed (#124). Pass checks again under its lease.
+func (e *Engine) CheckPass(runID, nodeID string) error {
+	r, ok := e.repo.RunState(runID)
+	if !ok {
+		return fmt.Errorf("run not found")
+	}
+	_, _, err := passCheck(r, workflowForRun(e.repo, r), nodeID)
+	return err
+}
+
+// CheckApprove is Approve's precondition, like CheckPass.
+func (e *Engine) CheckApprove(runID, nodeID string) error {
+	r, ok := e.repo.RunState(runID)
+	if !ok {
+		return fmt.Errorf("run not found")
+	}
+	return approveCheck(r, nodeID)
+}
+
 // Pass marks a failed (or paused) node as succeeded so downstream can
 // continue without re-executing it. Operators use this after onFailure=fail,
 // when reject reworks are exhausted, or when a hard script is paused
@@ -263,43 +340,11 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	if err := forbidClosedGongfengIssue(e.repo, r); err != nil {
 		return err
 	}
-	if nodeID == "" {
-		nodeID = resumeNodeID(r)
+	nodeID, pausedScript, err := passCheck(r, workflowForRun(e.repo, r), nodeID)
+	if err != nil {
+		return err
 	}
 	n := r.Nodes[nodeID]
-	if n == nil {
-		return fmt.Errorf("pass node not found")
-	}
-	// A hard script parked at waiting_approval because a human paused the
-	// run mid-execution (see nodeCancelled/pauseAt) can also be passed
-	// manually: resuming would just re-run the script from scratch, which
-	// doesn't help when it's stuck on something a retry can't fix.
-	pausedScript := r.Status == "waiting" && r.PauseRequested && n.Status == "waiting_approval"
-	if !pausedScript {
-		if isLiveStatus(r.Status) {
-			return fmt.Errorf("run is still active")
-		}
-		if r.Status != "failed" || n.Status != "failed" {
-			return fmt.Errorf("only a failed node on a failed run can be passed")
-		}
-	}
-	wf := workflowForRun(e.repo, r)
-	var def domain.WorkflowNode
-	found := false
-	for _, node := range wf.Nodes {
-		if node.ID == nodeID {
-			def, found = node, true
-			break
-		}
-	}
-	if !found || !isScriptNode(def) {
-		return fmt.Errorf("only a failed script node can be passed")
-	}
-	for _, edge := range wf.Edges {
-		if edge.Source == nodeID && edge.Condition != nil && n.RouteDecision == nil {
-			return fmt.Errorf(lang.Text("节点 %s 尚无有效路由决策，请重试节点而不是手动通过", "Step %s has no valid routing decision yet. Retry the step instead of passing it manually."), nodeID)
-		}
-	}
 	n.Status = "succeeded"
 	n.FinishedAt = time.Now().UTC()
 	passedMsg := lang.Text("人工跳过脚本，继续下游", "Manually passed script to continue downstream")

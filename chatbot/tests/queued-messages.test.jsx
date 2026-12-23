@@ -13,7 +13,7 @@ describe("QueuedMessages", () => {
     render(<QueuedMessages items={items} busy onSendNow={onSendNow} />);
     const buttons = screen.getAllByRole("button", { name: "引导" });
     expect(buttons).toHaveLength(2);
-    expect(buttons[0].title).toBe("打断当前回复，立即发送这条");
+    expect(buttons[0].title).toBe("打断当前回复和正在运行的命令，立即发送这条");
     fireEvent.click(buttons[1]);
     expect(onSendNow).toHaveBeenCalledWith("q2");
   });

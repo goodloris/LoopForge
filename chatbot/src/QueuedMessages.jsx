@@ -24,7 +24,7 @@ export default function QueuedMessages({
   // rows still belong to the interrupted turn.
   const interrupting = busy || !!steering;
   const steerLabel = interrupting ? "引导" : "发送";
-  const steerTitle = interrupting ? "打断当前回复，立即发送这条" : "立即发送这条";
+  const steerTitle = interrupting ? "打断当前回复和正在运行的命令，立即发送这条" : "立即发送这条";
   return (
     <section
       className={`queued-messages${held ? " is-held" : ""}`}

@@ -267,6 +267,8 @@
     [/^环境已不可用 · (.+)$/, (_, name) => `Environment unavailable · ${name}`],
     [/^运行 (.+) 的「(.+)」节点失败了，帮我分析具体卡在哪里、原因是什么、需要谁做什么。$/, (_, run, node) => `Run ${run}, node “${node}”, failed. Help me see where it is stuck, why, and who needs to do what.`],
     [/^运行 (.+) 的「(.+)」节点在等待人工确认，帮我分析具体卡在哪里、原因是什么、需要谁做什么。$/, (_, run, node) => `Run ${run}, node “${node}”, is waiting for approval. Help me see where it is stuck, why, and who needs to do what.`],
+    [/^已被插话打断，未输出回复（当时正在执行：(.+)）$/, (_, step) => `Interrupted by a new message before replying (it was running: ${step})`],
+    [/^已被插话打断，未输出回复$/, () => 'Interrupted by a new message before replying'],
   ];
   // Text before the wrapped error (a caller's own prefix) still goes through the usual passes.
   function translateWrapped(text) {
