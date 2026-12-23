@@ -120,7 +120,7 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 
 	case AgentCLIKiro:
 		// Kiro V3 loads global hooks from KIRO_HOME/hooks without trusting the
-		// workspace. Verified against kiro-cli 3.3.0 and 3.4.0: only exit 2
+		// workspace. Verified against kiro-cli 3.3.0, 3.4.0 and 3.14.0: only exit 2
 		// blocks (a missing or crashed python3 would allow), and the timeout
 		// is a document field; one inside action is ignored, so the hook gets
 		// Kiro's default 60 s and the tool runs once it is killed.

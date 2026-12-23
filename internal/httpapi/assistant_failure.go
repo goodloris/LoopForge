@@ -237,6 +237,12 @@ func classifyAssistantFailureText(f domain.AssistantFailure, err error, text str
 		if has("insufficient balance", "insufficient_balance", "余额不足") {
 			f.Message = lang.Text("模型服务账户余额不足（HTTP 402）", "Model provider account balance is insufficient (HTTP 402).")
 		}
+	case runtime.KiroLoginExpired(text):
+		// The platform's copy of the kiro-cli login could not be refreshed
+		// mid-run. The turn already retried once on a fresh copy.
+		f.Code, f.Phase = "EXECUTOR_LOGIN_EXPIRED", "provider"
+		f.Message = lang.Text("Kiro CLI 登录已失效，本轮无法继续", "The Kiro CLI login expired, so this turn could not continue.")
+		f.Suggestion = lang.Text("请平台管理员在平台主机上重新运行 kiro-cli login（Compose 部署是 LOOPFORGE_KIRO_DATA_DIR 指向的那份登录），然后发送「继续」；本轮已执行的操作保留在工作区。", "Ask a platform administrator to run kiro-cli login again on the platform host (for Compose, the login LOOPFORGE_KIRO_DATA_DIR points to), then send \"continue\". Work already done in this turn stays in the workspace.")
 	case has("本机登录态"):
 		f.Code, f.Phase = "RUNNER_LOGIN_REQUIRED", "setup"
 		f.Message = lang.Text("执行机器上的 CLI 本机登录态不可用，请检查执行机器上的 CLI 登录", "The CLI sign-in on the runner is unavailable. Check the CLI sign-in on that runner.")
