@@ -47,7 +47,9 @@ describe("Codex-style activity trace", () => {
     expect(loadActivity).toHaveBeenCalledTimes(2);
     expect(loadActivity).toHaveBeenLastCalledWith("s1", 42, "saved", 0, undefined);
     expect(await screen.findByText("first command")).toBeInTheDocument();
-    expect(observe).toHaveBeenCalledTimes(1);
+    // The page renders before the passive effect that registers the observer
+    // runs; the effect is not flushed by the promise that loaded the page.
+    await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(1));
     act(() => nextPage([{ isIntersecting: false }]));
     expect(loadActivity).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("second command")).toBeNull();
@@ -76,6 +78,8 @@ describe("Codex-style activity trace", () => {
     render(<SubagentSession agent={agent} sessionId="s" loadActivity={loadActivity} />);
     expect(await screen.findByText("Assignment")).toBeInTheDocument();
     expect(screen.queryByRole("article", { name: "子 Agent 汇报" })).toBeNull();
+    // As above: the observer exists only once the effect after the page ran.
+    await vi.waitFor(() => expect(nextPage).toBeTypeOf("function"));
     act(() => nextPage([{ isIntersecting: true }]));
     expect(await screen.findByText("Full archived report")).toBeInTheDocument();
     expect(loadActivity.mock.calls).toEqual([["s", 0, "r", 0, "agent"], ["s", 0, "r", 5, "agent"]]);
