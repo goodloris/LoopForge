@@ -14,16 +14,16 @@ type Run struct {
 	WorkflowSnapshot   WorkflowDefinition `json:"workflowSnapshot"`
 	SandboxID          string             `json:"sandboxId,omitempty"`
 	OwnerInstanceID    string             `json:"ownerInstanceId,omitempty"`
-	LeaseUntil         time.Time          `json:"leaseUntil,omitempty"`
+	LeaseUntil         time.Time          `json:"leaseUntil,omitzero"`
 	Generation         int                `json:"executionGeneration,omitempty"`
 	WorkspaceHost      string             `json:"workspaceHost,omitempty"`
 	WorkspaceEditorID  int64              `json:"workspaceEditorId,omitempty"`
-	WorkspaceEditUntil time.Time          `json:"workspaceEditUntil,omitempty"`
+	WorkspaceEditUntil time.Time          `json:"workspaceEditUntil,omitzero"`
 	WorkspaceRoot      string             `json:"workspaceRoot,omitempty"`
 	WorkspaceCleanedAt time.Time          `json:"workspaceCleanedAt,omitempty"`
 	// WorkspaceCleanupNotBefore delays terminal workspace deletion while a
 	// preview finalizer still needs the run directory. Zero means no hold.
-	WorkspaceCleanupNotBefore time.Time         `json:"workspaceCleanupNotBefore,omitempty"`
+	WorkspaceCleanupNotBefore time.Time         `json:"workspaceCleanupNotBefore,omitzero"`
 	Status                    string            `json:"status"`
 	AdmissionState            string            `json:"admissionState,omitempty"`
 	QueueEnteredAt            time.Time         `json:"queueEnteredAt,omitempty"`

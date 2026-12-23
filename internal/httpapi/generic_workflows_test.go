@@ -3,8 +3,10 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,8 +45,39 @@ func newGenericTemplateServer(t *testing.T) (http.Handler, *repo.Store) {
 	}
 	installTestTrackerMCPs(t, s, "alpha")
 	installTestTrackerMCPs(t, s, "beta")
-	h := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
+	h := New(s, engine.New(s, runtime.NewManager(genericTemplateWorkspaces(t))), tracker.NewService(), "", "")
 	return h, s
+}
+
+// genericTemplateWorkspaces returns the sandbox root for one test server.
+// Callers that start runs wait with waitRunWorkspaceReclaimed, so the engine
+// is not still deleting a workspace when the test removes the directory.
+func genericTemplateWorkspaces(t *testing.T) string {
+	root := filepath.Join(t.TempDir(), "workspaces")
+	genericTemplateWorkspaceRoots.Store(t, root)
+	t.Cleanup(func() { genericTemplateWorkspaceRoots.Delete(t) })
+	return root
+}
+
+var genericTemplateWorkspaceRoots sync.Map // *testing.T -> workspace root
+
+// waitRunWorkspaceReclaimed waits until the engine has removed the run's
+// workspace after the run settled.
+func waitRunWorkspaceReclaimed(t *testing.T, runID string) {
+	t.Helper()
+	root, ok := genericTemplateWorkspaceRoots.Load(t)
+	if !ok {
+		t.Fatal("no generic template server for this test")
+	}
+	dir := runtime.NewManager(root.(string)).RunWorkspace(runID)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Lstat(dir); os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("workspace %s was not reclaimed", dir)
 }
 
 func doStatus(h http.Handler, method, path string) int {
@@ -558,6 +591,7 @@ func TestGenericTemplatesAndCopiesRunWithoutRepository(t *testing.T) {
 						if len(current.Artifacts) == 0 {
 							t.Fatal("workspace delivery was not archived")
 						}
+						waitRunWorkspaceReclaimed(t, run.ID)
 						return
 					}
 					if current.Status == "failed" {
