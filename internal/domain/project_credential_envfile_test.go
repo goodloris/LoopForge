@@ -77,3 +77,15 @@ func TestPreviewCredentialsUnsupportedReason(t *testing.T) {
 		t.Fatalf("manual host reason = %q", reason)
 	}
 }
+
+// The platform's own preview variables cannot come from a credential (#129).
+func TestPreviewCredentialReservesPlatformVariables(t *testing.T) {
+	for _, name := range []string{"LF_PREVIEW_ID", "LF_PREVIEW_URL", "lf_preview_url", "PREVIEW_ADMIN_PASSWORD"} {
+		if err := ValidatePreviewCredentialVariable(name); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	if err := ValidatePreviewCredentialVariable("STARTER_PUBLIC_URL"); err != nil {
+		t.Fatal(err)
+	}
+}
