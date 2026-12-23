@@ -113,6 +113,11 @@ type AgentCLIOptions struct {
 	// as the process sees them): requirement clarification runs on the
 	// platform server, where the rest of the disk holds its secrets.
 	ReadRoots []string
+	// KiroAgentTools, when set, are the only tools Kiro CLI offers the
+	// model: the run uses the agent kiroClarifyAgent written with them
+	// (#131). Trusting a tool does not hide the others, and kiro-cli 3.14.0
+	// models then try the shell first and may give up when it is denied.
+	KiroAgentTools []string `json:",omitempty"`
 	// ImageInput enables multimodal serialization for custom providers.
 	ImageInput bool `json:",omitempty"`
 }

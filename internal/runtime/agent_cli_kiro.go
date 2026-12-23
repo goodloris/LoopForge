@@ -221,6 +221,9 @@ func applyKiroLogin(options AgentCLIOptions, home AgentCLIHome, homeEnv string, 
 	if err := writeKiroReadRoots(home, options.ReadRoots); err != nil {
 		return nil, nil, err
 	}
+	if err := writeKiroClarifyAgent(home, options.KiroAgentTools); err != nil {
+		return nil, nil, err
+	}
 	if !options.Sandboxed && !options.Docker && strings.TrimSpace(os.Getenv(kiroDataDirEnv)) == "" {
 		if machine, err := os.UserHomeDir(); err == nil && machine != "" {
 			env["HOME"] = machine
@@ -486,4 +489,39 @@ func writeKiroReadRoots(home AgentCLIHome, roots []string) error {
 		return err
 	}
 	return writeAgentCLIFile(home, kiroPermissionsRel, data)
+}
+
+// kiroClarifyAgent is the Kiro CLI agent requirement clarification runs as.
+const kiroClarifyAgent = "loopforge-clarify"
+
+// kiroClarifyAgentRel is where kiro-cli looks for it under KIRO_HOME.
+const kiroClarifyAgentRel = ".kiro/agents/" + kiroClarifyAgent + ".json"
+
+// writeKiroClarifyAgent writes the agent that offers the model only tools,
+// or removes one an earlier run left when tools is empty. Verified against
+// kiro-cli 3.4.0 and 3.14.0: with tools read, grep, glob and @server the
+// model sees no shell, user-level MCP servers named there still connect,
+// and permissions.yaml (writeKiroReadRoots) still applies.
+func writeKiroClarifyAgent(home AgentCLIHome, tools []string) error {
+	if len(tools) == 0 {
+		dir, err := openAgentCLIHome(home)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		if err := dir.Remove(kiroClarifyAgentRel); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.Marshal(map[string]any{
+		"name":         kiroClarifyAgent,
+		"description":  "Requirement clarification: read-only file tools and the platform MCP server",
+		"tools":        tools,
+		"allowedTools": tools,
+	})
+	if err != nil {
+		return err
+	}
+	return writeAgentCLIFile(home, kiroClarifyAgentRel, data)
 }
