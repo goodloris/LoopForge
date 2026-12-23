@@ -6294,6 +6294,43 @@ components:
           type: string
         tapdIterationId:
           type: string
+        sopPlaybooks:
+          type: array
+          description: Named LOOP combinations requirements choose from through playbookId. Omitted or null keeps the stored playbooks on edits. Steps must reference LOOPs available to the project, otherwise the save returns 400.
+          items:
+            $ref: "#/components/schemas/SOPPlaybook"
+        sopBindings:
+          type: array
+          deprecated: true
+          description: Legacy single LOOP chain. While sopPlaybooks is empty it is exposed as the default playbook. Use sopPlaybooks instead. Omitted or null keeps the stored chain on edits.
+          items:
+            $ref: "#/components/schemas/IssueSOPBinding"
+        runEval:
+          $ref: "#/components/schemas/RunEvalPolicy"
+        sopDetection:
+          allOf:
+            - $ref: "#/components/schemas/SOPDetectionConfig"
+          readOnly: true
+          description: LOOP detection setting. Change it with PUT /api/evolution/sop-detection; project saves ignore this field.
+        evolutionBudget:
+          allOf:
+            - $ref: "#/components/schemas/EvoBudgetConfig"
+          readOnly: true
+          description: Asset evolution token budget. Change it with PUT /api/evolution/budget; project saves ignore this field.
+        archivedAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Set when the project was deleted. A deleted project keeps its requirements, runs and settings and can be restored; its ID stays taken, so saving it again returns 409.
+        archivedBy:
+          type: integer
+          format: int64
+          readOnly: true
+          description: User who deleted the project.
+        restricted:
+          type: boolean
+          readOnly: true
+          description: True only in directory listings such as GET /api/projects?scope=all, for projects the caller has not joined. Sensitive project details are omitted from such entries.
         createdAt:
           type: string
           format: date-time
@@ -6302,6 +6339,80 @@ components:
           type: string
           format: date-time
           readOnly: true
+    SOPPlaybook:
+      type: object
+      description: A named, reusable LOOP combination for requirements in a project.
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        default:
+          type: boolean
+          description: Playbook a requirement uses when it names none.
+        bindings:
+          type: array
+          items:
+            $ref: "#/components/schemas/IssueSOPBinding"
+    RunEvalPolicy:
+      type: object
+      description: How finished runs of this project are scored. An all-zero value on a project save keeps the stored policy.
+      properties:
+        enabled:
+          type: boolean
+        version:
+          type: integer
+        threshold:
+          type: integer
+          description: Minimum passing score.
+        dimensions:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunEvalDimension"
+    RunEvalDimension:
+      type: object
+      required: [id, name, question, weight]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        question:
+          type: string
+          description: What the evaluator checks for this dimension.
+        weight:
+          type: integer
+    SOPDetectionConfig:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        model:
+          type: string
+        enabledAt:
+          type: string
+          format: date-time
+        configuredBy:
+          type: integer
+          format: int64
+    EvoBudgetConfig:
+      type: object
+      properties:
+        dailyTokenLimit:
+          type: integer
+          format: int64
+          description: 0 or absent means no daily limit.
+        monthlyTokenLimit:
+          type: integer
+          format: int64
+          description: 0 or absent means no monthly limit.
+        updatedBy:
+          type: integer
+          format: int64
+        updatedAt:
+          type: string
+          format: date-time
     ProjectMember:
       type: object
       required: [userId, role]
@@ -7213,6 +7324,45 @@ components:
           type: string
         repository:
           $ref: "#/components/schemas/RepositoryContext"
+        repositories:
+          type: array
+          readOnly: true
+          description: Every repository frozen into this run, with credentials removed. repository mirrors the first entry; legacy runs only carry repository.
+          items:
+            $ref: "#/components/schemas/RepositoryContext"
+        sandboxId:
+          type: string
+          readOnly: true
+          description: Sandbox instance shared by the run's nodes. Older runs that stored it per node report the node value here.
+        cancelRequested:
+          type: boolean
+          readOnly: true
+          description: A cancel was requested and the engine has not finished stopping the run yet.
+        pauseRequested:
+          type: boolean
+          readOnly: true
+          description: A person asked to pause the run. The engine interrupts the running node (a script node restarts from the beginning on resume), and the flag stays set while the run waits in status waiting until it is resumed.
+        workspaceCleanedAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: When the run workspace was reclaimed. A rerun then restores a saved snapshot when one exists, or prepares repositories and archived upstream artifacts again. Absent or the zero time while the workspace exists.
+        humanContext:
+          type: string
+          readOnly: true
+          description: Context people added at human gates or when sending work back, joined with "---" separators. Each entry is limited to 8000 bytes.
+        telemetrySequence:
+          type: integer
+          format: int64
+          readOnly: true
+          description: Last telemetry sequence number. Pass it to the run stream to receive only newer telemetry.
+        logSequence:
+          type: integer
+          format: int64
+          readOnly: true
+          description: Last log sequence number. Pass it to the run stream to receive only newer logs.
+        timing:
+          $ref: "#/components/schemas/RunTiming"
         executionContext:
           $ref: "#/components/schemas/OpenObject"
         nodes:
@@ -7243,6 +7393,30 @@ components:
           format: date-time
         revision:
           type: integer
+    RunTiming:
+      type: object
+      readOnly: true
+      description: Separates time spent executing nodes from wall-clock time, which also includes time the run sat failed, paused or waiting for a person.
+      required: [executionMs, wallMs, waitingMs, asOf]
+      properties:
+        executionMs:
+          type: integer
+          format: int64
+          description: Union of node execution intervals across all attempts; retries count and parallel nodes are not double counted.
+        wallMs:
+          type: integer
+          format: int64
+          description: From creation to the terminal run event, or to asOf while the run is open.
+        waitingMs:
+          type: integer
+          format: int64
+          description: wallMs minus executionMs.
+        executing:
+          type: boolean
+          description: A node is running at asOf, so clients can keep advancing executionMs locally.
+        asOf:
+          type: string
+          format: date-time
     RunnerDisplayName:
       type: object
       required: [name]
