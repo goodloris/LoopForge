@@ -298,8 +298,9 @@ test('personal credentials: the 代码仓库 row opens read-only and swaps in th
   expect(errors).toEqual([]);
 });
 
-// 通道管理 (notification bots) UI is hidden behind channelsEnabled=false in
-// web/app.js; the backend/API is unchanged. Re-enable these when the flag is on.
+// 通道管理 (notification bots) UI is hidden unless the channelsVisible platform
+// switch (平台管理 → 功能开关) is on; the backend/API is unchanged. Re-enable
+// these on an instance with the switch on.
 test.skip('notification bots: create through the editor, list, delete', async ({ page }) => {
   const name = `E2E UI 机器人 ${stamp()}`;
   const botId = uid('ui-bot');
@@ -336,7 +337,7 @@ test.skip('notification bots: create through the editor, list, delete', async ({
   expect(errors).toEqual([]);
 });
 
-// 通道管理 (notification bots) UI is hidden behind channelsEnabled=false; backend unchanged.
+// 通道管理 (notification bots) UI is hidden unless channelsVisible is on; backend unchanged.
 test.skip('bot page: a viewer is read-only, a member can add but not manage others\' bots', async ({ browser }) => {
   test.skip(!!tokenBSkip, tokenBSkip);
   const userB = await tokenOwner(cfg.tokenB);

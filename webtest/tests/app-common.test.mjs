@@ -150,5 +150,5 @@ test('theme, settings sidebar, merged asset tabs, and route helpers persist UI s
   assert.equal(app.document.querySelector('#configurationNav .nav[data-view="sandboxes"]')?.classList.contains('active'), true);
   assert.equal(app.document.querySelector('#assetPageTitle')?.textContent, '沙箱管理');
   assert.match(app.evaluate(`viewTitles().settings`), /个人配置/);
-  assert.equal(app.evaluate(`viewTitles().bots`), undefined); // 通道管理 is hidden while channelsEnabled=false
+  assert.equal(app.evaluate(`viewTitles().bots`), undefined); // 通道管理 is hidden until 功能开关 turns channelsVisible on
 });
