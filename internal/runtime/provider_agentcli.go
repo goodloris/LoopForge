@@ -383,6 +383,10 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 				base = []string{"read", "grep", "glob"}
 			}
 			trust = mcpTrust(base)
+			if len(o.ReadRoots) > 0 {
+				// Requirement clarification: offer only these tools (#131).
+				options.KiroAgentTools = strings.Split(strings.TrimPrefix(trust, "--trust-tools="), ",")
+			}
 		case readOnly:
 			// 平台模式 AI 对话：只读文件工具 + MCP 服务。disclose_context loads a
 			// skill, invoke_sub_agent dispatches a role; a sub-agent's own calls
@@ -399,6 +403,9 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 			trust = mcpTrust([]string{"@builtin"})
 		}
 		argv = []string{binary, "chat", "--v3", "--no-interactive", "--output-format", "stream-json", trust}
+		if len(options.KiroAgentTools) > 0 {
+			argv = append(argv, "--agent", kiroClarifyAgent)
+		}
 		if model != "" {
 			argv = append(argv, "--model", model)
 		}
