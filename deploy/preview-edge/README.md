@@ -77,7 +77,7 @@ LOOPFORGE_PREVIEW_SECRET=<≥32 字节>                   # 显式设置时不�
   - 顶层网络只允许 `labels`、`internal`；顶层卷只允许 `labels`（禁止 `name`/`external`/`driver`/`driver_opts`）；
   - `env_file`、构建上下文、Dockerfile 必须在仓库内（解析符号链接）。
 - compose 进程只拿到 `PATH`/`HOME`/`DOCKER_*` 等 docker CLI 必需变量和平台注入的
-  `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`，runner 自己的令牌与密钥不会进入 `${VAR}` 插值。
+  `LF_PREVIEW_ID`、`LF_PREVIEW_URL`、`PREVIEW_ADMIN_PASSWORD`，runner 自己的令牌与密钥不会进入 `${VAR}` 插值。
 - runner 能调用 Docker 即等同主机 root：预览主机应专用，不要与生产或个人开发机混用。
 - 同一预览主机上所有预览构建共享 BuildKit 缓存，恶意仓库理论上可以投毒缓存、影响其他仓库的构建：预览主机只应构建受信仓库。
 - 镜像自带 `VOLUME`（如 postgres）生成的匿名卷不带 compose 或 `lf.preview` 标签：runner 部署时记下卷名，teardown 在 `down -v`

@@ -89,7 +89,7 @@ type RunnerPreviewSpec struct {
 	EnvID       string            `json:"envId"`
 	ComposeFile string            `json:"composeFile,omitempty"` // relative to the repository root; default PreviewDefaultComposeFile
 	Host        string            `json:"host,omitempty"`        // URL host without port, used for the Caddy route
-	Env         map[string]string `json:"env,omitempty"`         // compose interpolation variables (LF_PREVIEW_ID, PREVIEW_ADMIN_PASSWORD)
+	Env         map[string]string `json:"env,omitempty"`         // compose interpolation variables (LF_PREVIEW_ID, LF_PREVIEW_URL, PREVIEW_ADMIN_PASSWORD)
 	Ref         string            `json:"ref,omitempty"`         // branch
 	SHA         string            `json:"sha,omitempty"`
 	// AllowEgress is the platform egress switch stamped by the control

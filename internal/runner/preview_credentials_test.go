@@ -15,16 +15,16 @@ import (
 
 func TestPreviewInterpolationEnvPlatformWinsAndDockerKept(t *testing.T) {
 	got := previewInterpolationEnv(
-		map[string]string{"API_KEY": "k", "PREVIEW_ADMIN_PASSWORD": "spoof", "DOCKER_HOST": "tcp://evil", "COMPOSE_FILE": "x", "PATH": "/evil", "AGENTFLOW_X": "ok"},
-		map[string]string{"PREVIEW_ADMIN_PASSWORD": "pw", "LF_PREVIEW_ID": "pe-1"},
+		map[string]string{"API_KEY": "k", "PREVIEW_ADMIN_PASSWORD": "spoof", "DOCKER_HOST": "tcp://evil", "COMPOSE_FILE": "x", "PATH": "/evil", "AGENTFLOW_X": "ok", "LF_PREVIEW_URL": "http://spoof"},
+		map[string]string{"PREVIEW_ADMIN_PASSWORD": "pw", "LF_PREVIEW_ID": "pe-1", "LF_PREVIEW_URL": "https://pe-1.preview.example.com"},
 	)
-	want := map[string]string{"API_KEY": "k", "AGENTFLOW_X": "ok", "PREVIEW_ADMIN_PASSWORD": "pw", "LF_PREVIEW_ID": "pe-1"}
+	want := map[string]string{"API_KEY": "k", "AGENTFLOW_X": "ok", "PREVIEW_ADMIN_PASSWORD": "pw", "LF_PREVIEW_ID": "pe-1", "LF_PREVIEW_URL": "https://pe-1.preview.example.com"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("env = %v, want %v", got, want)
 	}
 	// LF_PREVIEW_ID is always the platform's, even via previewComposeEnv.
 	env := previewComposeEnv("pe-1", got, []string{"PATH=/usr/bin"})
-	if !slices.Contains(env, "LF_PREVIEW_ID=pe-1") || slices.Contains(env, "PATH=/evil") || slices.Contains(env, "DOCKER_HOST=tcp://evil") {
+	if !slices.Contains(env, "LF_PREVIEW_ID=pe-1") || !slices.Contains(env, "LF_PREVIEW_URL=https://pe-1.preview.example.com") || slices.Contains(env, "PATH=/evil") || slices.Contains(env, "DOCKER_HOST=tcp://evil") {
 		t.Fatalf("compose env = %v", env)
 	}
 }

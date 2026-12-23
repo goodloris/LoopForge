@@ -537,7 +537,11 @@ func (e *Engine) completeComposePreview(ctx context.Context, owner composePrevie
 			EnvID:       envID,
 			ComposeFile: claim.ComposeFile,
 			Host:        cfg.Host(envID),
-			Env:         map[string]string{"LF_PREVIEW_ID": envID, "PREVIEW_ADMIN_PASSWORD": env.AdminPassword},
+			// LF_PREVIEW_URL is the address the environment is opened at, for an
+			// application that must know its own public origin (#129). The
+			// runner lets these win over a credential, so runners that predate
+			// the variable pass it through too.
+			Env:         map[string]string{"LF_PREVIEW_ID": envID, "LF_PREVIEW_URL": cfg.URL(envID), "PREVIEW_ADMIN_PASSWORD": env.AdminPassword},
 			Ref:         env.Branch,
 			SHA:         sha,
 			AllowEgress: cfg.Egress,

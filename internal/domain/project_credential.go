@@ -22,7 +22,7 @@ const (
 
 // PreviewPlatformVariables are set by the platform in every compose
 // preview; a credential cannot supply them.
-var PreviewPlatformVariables = []string{"LF_PREVIEW_ID", "PREVIEW_ADMIN_PASSWORD"}
+var PreviewPlatformVariables = []string{"LF_PREVIEW_ID", "LF_PREVIEW_URL", "PREVIEW_ADMIN_PASSWORD"}
 
 // ProjectCredential contains only information safe to return to project members.
 type ProjectCredential struct {

@@ -293,7 +293,7 @@ func TestDeployComposePreviews(t *testing.T) {
 	}
 	spec, inv := tasks[0].Preview, tasks[0].Invocation
 	if tasks[0].Action != domain.RunnerTaskActionPreviewDeploy || tasks[0].RunnerID != runner.ID || spec.EnvID != envID || spec.SHA != withSHA || spec.Ref != "with" ||
-		spec.Host != cfg.Host(envID) || spec.Env["PREVIEW_ADMIN_PASSWORD"] != env.AdminPassword || spec.Env["LF_PREVIEW_ID"] != envID || spec.AllowEgress ||
+		spec.Host != cfg.Host(envID) || spec.Env["PREVIEW_ADMIN_PASSWORD"] != env.AdminPassword || spec.Env["LF_PREVIEW_ID"] != envID || spec.Env["LF_PREVIEW_URL"] != cfg.URL(envID) || !strings.HasPrefix(spec.Env["LF_PREVIEW_URL"], "http") || spec.AllowEgress ||
 		inv == nil || inv.GitHTTPUserID != 1 || len(inv.Repositories) != 1 || inv.Repositories[0].CloneURL != bare {
 		t.Fatalf("task = %+v spec=%+v inv=%+v", tasks[0], spec, inv)
 	}
