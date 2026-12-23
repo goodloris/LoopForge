@@ -230,8 +230,15 @@ func TestClarifyRunsOnKiroCLI(t *testing.T) {
 	if info["analyzed"] != true {
 		t.Fatalf("repository not analyzed: %#v", info)
 	}
-	if cwd, _ := os.ReadFile(cwdFile); !sameDir(t, strings.TrimSpace(string(cwd)), source) {
-		t.Fatalf("kiro-cli ran in %q, want the checkout %q", cwd, source)
+	// Never in the checkout itself: kiro-cli would load its .kiro (MCP
+	// servers, hooks). It runs in the platform's workspace holding a copy.
+	raw, _ := os.ReadFile(cwdFile)
+	workDir := strings.TrimSpace(string(raw))
+	if sameDir(t, workDir, source) {
+		t.Fatalf("kiro-cli ran in the checkout %q", workDir)
+	}
+	if info, err := os.Stat(filepath.Join(workDir, "src")); err != nil || !info.IsDir() {
+		t.Fatalf("checkout not copied into %q: %v", workDir, err)
 	}
 	argv := readFakeArgv(t, argvFile)
 	if trust := kiroTrust(t, argv); trust != "read,grep,glob,@"+agentToolSessionMCPServerID {
@@ -241,7 +248,7 @@ func TestClarifyRunsOnKiroCLI(t *testing.T) {
 		t.Fatalf("argv = %q", argv)
 	}
 	// Reads outside the checkout are denied by Kiro's permission policy.
-	real, _ := filepath.EvalSymlinks(source)
+	real, _ := filepath.EvalSymlinks(workDir)
 	if policy, err := os.ReadFile(policyFile); err != nil || !strings.Contains(string(policy), `"effect":"deny","exclude":["`+real+`","`+real+`/**"],"match":["/**"]`) {
 		t.Fatalf("read policy = %s (%v)", policy, err)
 	}

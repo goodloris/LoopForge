@@ -657,9 +657,14 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		toolSession.mu.Lock()
 		toolSession.clarifyRepos = paths
 		toolSession.mu.Unlock()
-	} else if len(analyzedRepos) == 1 {
+	} else if len(analyzedRepos) == 1 && !kiro {
 		workDir = analyzedRepos[0].dir
-	} else if len(analyzedRepos) > 1 {
+	} else if len(analyzedRepos) > 0 {
+		// Kiro CLI loads the .kiro directory of its working directory (MCP
+		// servers, hooks, steering) and runs its commands, even headless and
+		// with no tool trusted (verified on 3.4.0 and 3.14.0). On this server
+		// a repository must never be that directory, so Kiro always gets the
+		// platform-owned workspace with every repository as a subdirectory.
 		// Multi-repository clarify: copy every analyzed repository into a
 		// durable workspace as a real directory. CodeBuddy Read/Grep/Glob do
 		// not follow out-of-tree symlinks, so linking the cache is not enough.
@@ -686,6 +691,10 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 				}
 			}
 			workDir = ws
+			if kiro {
+				// Only the platform writes here; drop a .kiro that is not ours.
+				_ = os.RemoveAll(filepath.Join(ws, ".kiro"))
+			}
 		}
 	}
 	// 拉不到代码时绝不能让 AI 落在 /tmp 里读到无关残留文件并"假装分析过代码"：
@@ -732,10 +741,17 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 				"\n- %s could not be checked out. Reason: %s State that its code was unavailable."), name, a.reason)
 		}
 		prompt.WriteString(b.String())
-	} else if len(analyzedRepos) == 1 && len(analyses) > 1 {
+	} else if len(analyzedRepos) == 1 {
 		a := analyzedRepos[0]
-		fmt.Fprintf(&prompt, lang.Text("\n\n## 多仓库范围\n本次需求还涉及其他仓库，但仅 %s 成功检出（当前工作目录），其余未能分析，请勿声称已阅读其代码。summary 需说明本需求涉及的其他仓库各自需要什么。",
-			"\n\n## Multi-repository scope\nOnly %s could be checked out. Summarize the changes needed in the other affected repositories and state that their code was unavailable."), a.name)
+		where := lang.Text("当前工作目录", "the current directory")
+		if kiro && a.dirName != "" {
+			where = "./" + a.dirName
+			fmt.Fprintf(&prompt, lang.Text("\n\n## 代码位置\n仓库 %s 检出在 ./%s 目录下，读代码时使用这个目录。", "\n\n## Code location\nRepository %s is checked out in ./%s. Read the code there."), a.name, a.dirName)
+		}
+		if len(analyses) > 1 {
+			fmt.Fprintf(&prompt, lang.Text("\n\n## 多仓库范围\n本次需求还涉及其他仓库，但仅 %s 成功检出（%s），其余未能分析，请勿声称已阅读其代码。summary 需说明本需求涉及的其他仓库各自需要什么。",
+				"\n\n## Multi-repository scope\nOnly %s could be checked out (%s). Summarize the changes needed in the other affected repositories and state that their code was unavailable."), a.name, where)
+		}
 	}
 	if !nativeRead && len(analyzedRepos) > 0 {
 		prompt.WriteString(lang.Text("\n用 clarify_list_files 获取可分析的仓库名及文件，再用 clarify_read_file 阅读相关代码。",
