@@ -593,6 +593,7 @@ func publicRun(run domain.Run, summary bool, languages ...locale.Language) domai
 		run.Repositories[i] = domain.PublicRepositoryContext(run.Repositories[i])
 	}
 	run.Input = gitwork.Redact(run.Input)
+	hideRunInternals(&run)
 	newNodes := make(map[string]*domain.NodeRun, len(run.Nodes))
 	for k, n := range run.Nodes {
 		if n == nil {
@@ -645,6 +646,21 @@ func publicRun(run domain.Run, summary bool, languages ...locale.Language) domai
 		run.Events = append([]domain.RunEvent(nil), run.Events[len(run.Events)-80:]...)
 	}
 	return run
+}
+
+// hideRunInternals clears the run lease and workspace bookkeeping: which
+// engine instance holds the run, the server path and host of its workspace,
+// and the workspace takeover lock. Clients act on runs through the run and
+// workspace endpoints, never through these values.
+func hideRunInternals(run *domain.Run) {
+	run.OwnerInstanceID = ""
+	run.LeaseUntil = time.Time{}
+	run.Generation = 0
+	run.WorkspaceHost = ""
+	run.WorkspaceRoot = ""
+	run.WorkspaceEditorID = 0
+	run.WorkspaceEditUntil = time.Time{}
+	run.WorkspaceCleanupNotBefore = time.Time{}
 }
 
 // publicLiveRun keeps finished-node output, artifact metadata and admission

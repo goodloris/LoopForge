@@ -81,7 +81,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
 
 run 状态通常为 `running|waiting|succeeded|failed|cancelled`。响应中的 `nodes` 是 node id 到 `NodeRun` 的映射；还包含 usage、toolCalls、artifact 元数据、时间和 revision。
 
-`ownerInstanceId`、`leaseUntil`、`executionGeneration`、`workspaceHost`、`workspaceRoot`、`sandboxId` 是内部 lease/执行定位信息。客户端可忽略这些字段，不应据此实现实例接管或沙箱生命周期操作。
+`sandboxId` 是内部执行定位信息，客户端可忽略，不应据此实现沙箱生命周期操作。实例 lease 和工作区定位字段（`ownerInstanceId`、`leaseUntil`、`executionGeneration`、`workspaceHost`、`workspaceRoot`、`workspaceEditorId`、`workspaceEditUntil`、`workspaceCleanupNotBefore`）不出现在 run 响应、SSE 和 MCP 结果中。
 
 ### `GET /api/runs`
 

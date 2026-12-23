@@ -210,7 +210,7 @@ JSON-RPC 有响应时 HTTP 为 `200`，JSON 解析失败为 `400`；`GET /mcp` �
 
 - `POST /api/runs/{runId}/signals`：Worker 向控制面上报 envelope 的内部入口。
 - `POST /api/otel/v1/traces`：仅 loopback 可用的内部 OTLP 接收入口；即使启用了 Basic Auth，本机调用也可绕过 Basic Auth。
-- run 中的 `ownerInstanceId`、`leaseUntil`、`executionGeneration`、`workspaceHost`、`workspaceRoot` 以及节点/运行的 `sandboxId`：实例 lease 和执行定位元数据，仅作不透明诊断字段。
+- 节点/运行的 `sandboxId`：执行定位元数据，仅作不透明诊断字段。run 响应不再返回实例 lease 和工作区定位字段（`ownerInstanceId`、`leaseUntil`、`executionGeneration`、`workspaceHost`、`workspaceRoot`、`workspaceEditorId`、`workspaceEditUntil`、`workspaceCleanupNotBefore`）。
 - 沙箱回收、清理和生命周期操作：当前没有公共 HTTP 接口。`/api/sandboxes` 只管理沙箱配置模板，不执行回收。
 
 因此，本套文档不提供 Worker signals、OTLP、lease 管理或沙箱回收的调用示例。
