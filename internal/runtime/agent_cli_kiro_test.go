@@ -33,6 +33,14 @@ func TestAgentCLICommandKiro(t *testing.T) {
 	if !slices.Contains(clarify, "--trust-tools=read,grep,glob,@agentflow_session") {
 		t.Fatalf("clarification must trust only the file read tools and MCP: %q", clarify)
 	}
+	// Clarification also hides every other tool behind its agent (#131);
+	// other chat modes run without one.
+	if i := slices.Index(clarify, "--agent"); i < 0 || i+1 >= len(clarify) || clarify[i+1] != kiroClarifyAgent {
+		t.Fatalf("clarification must run as %s: %q", kiroClarifyAgent, clarify)
+	}
+	if slices.Contains(chat, "--agent") {
+		t.Fatalf("platform chat must not use the clarification agent: %q", chat)
+	}
 	// A conversation workspace turn is a full coding agent, but headless Kiro
 	// only connects an MCP server it can name in --trust-tools: the bare
 	// --trust-all-tools leaves the platform session server unloaded (D3). So
@@ -710,5 +718,35 @@ func TestKiroDisablesToolSearch(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(root, ".kiro", "settings", "cli.json"))
 	if err != nil || !strings.Contains(string(data), `"toolSearch.enabled":false`) || !strings.Contains(string(data), `"app.warnOnElevatedPrivileges":false`) {
 		t.Fatalf("cli.json = %s, %v", data, err)
+	}
+}
+
+// The clarification agent offers exactly the trusted tools; a run without
+// them removes an agent an earlier run left (#131).
+func TestApplyKiroClarifyAgent(t *testing.T) {
+	dir := t.TempDir()
+	home := HostAgentCLIHome(dir)
+	command := AgentCLICommand(AgentCLIKiro, AgentCLICommandOptions{Prompt: "q", Chat: true, MCPOnly: true, ReadRoots: []string{"/srv/checkout"}, MCPServers: []string{"agentflow_session"}})
+	if _, _, err := ApplyAgentCLICredential(AgentCLIKiro, ProviderCredential{}, command.AgentCLI, home, "/h", []string{"kiro-cli"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".kiro", "agents", kiroClarifyAgent+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agent struct {
+		Name                string
+		Tools, AllowedTools []string
+	}
+	want := []string{"read", "grep", "glob", "@agentflow_session"}
+	if err := json.Unmarshal(data, &agent); err != nil || agent.Name != kiroClarifyAgent || !slices.Equal(agent.Tools, want) || !slices.Equal(agent.AllowedTools, want) {
+		t.Fatalf("agent %s: %v", data, err)
+	}
+	if _, _, err := ApplyAgentCLICredential(AgentCLIKiro, ProviderCredential{}, AgentCLIOptions{}, home, "/h", []string{"kiro-cli"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("clarification agent left behind: %v", err)
 	}
 }
