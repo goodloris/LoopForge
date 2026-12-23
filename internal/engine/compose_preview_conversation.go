@@ -71,8 +71,10 @@ type ConversationPreviewRequest struct {
 	WorkspaceRunID string // the conversation's bound workspace run
 	RequesterID    int64  // whose Git credentials push and fetch
 	// CredentialID is the conversation's preview credential, already checked
-	// by the caller for the requester; empty injects none.
-	CredentialID string
+	// by the caller for the requester. Without one, RepositoryDefaults
+	// injects each repository's default credential; otherwise none.
+	CredentialID       string
+	RepositoryDefaults bool
 	// Repositories are the project's registered repositories; agent clones
 	// in the workspace are matched against them by remote.
 	Repositories []domain.RepositoryContext
@@ -125,7 +127,7 @@ func (e *Engine) StartConversationPreview(ctx context.Context, req ConversationP
 	if projectID == "" {
 		projectID = run.ExecutionContext.ProjectID
 	}
-	owner := composePreviewOwner{ProjectID: projectID, IssueID: issueID, ConversationID: req.ConversationID, RunID: run.ID, UserID: req.RequesterID, CredentialID: req.CredentialID}
+	owner := composePreviewOwner{ProjectID: projectID, IssueID: issueID, ConversationID: req.ConversationID, RunID: run.ID, UserID: req.RequesterID, CredentialID: req.CredentialID, RepositoryDefaults: req.CredentialID == "" && req.RepositoryDefaults}
 	var superseded map[string][]domain.PreviewEnvironment
 	if run.IsWorkspace() {
 		// The conversation's own workspace: its environments belong to the

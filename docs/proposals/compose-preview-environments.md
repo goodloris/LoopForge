@@ -36,7 +36,7 @@
 参考 merchant-hub MR !18。
 
 - 顶层 `x-loopool-preview: {service: <入口服务>, port: <容器端口>}`，必填；没有时读改名前的 `x-loopforge-preview`。
-- 平台注入 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD` 两个环境变量（compose 插值）。
+- 平台只注入 `LF_PREVIEW_ID`（compose 插值）。应用的账号、密码等由项目凭据提供（§10、§11）；最初的 `PREVIEW_ADMIN_PASSWORD` 已在 §11 删除。
 - 校验拒绝（`docker compose config --format json` 的结果上检查）：`ports`、`privileged`、`cap_add`、`devices`、`container_name`、`userns_mode`、`cgroup_parent`、`network_mode`/`pid`/`ipc`/`uts` 为 host 或 `container:`、非 `volume` 类型挂载、`external` 网络、`external` 或带 `driver_opts` 的卷。任何一项违规都不启动。
 - 平台生成覆盖文件（每个服务）：`mem_limit: 2g`、`cpus: 2`、`pids_limit: 512`、`security_opt: [no-new-privileges:true]`；`default` 网络 `internal: true`；只有入口服务额外接入 `lf-edge-<envId>`（external）并带别名 `lf-<envId>`。
 - 出站开关（`compose_preview_hosts.egress`，默认关闭；环境变量配置时为 `AGENTFLOW_COMPOSE_PREVIEW_EGRESS`，`true`/`1`/`yes`/`on` 开启）：关闭时 `default` 网络与仓库声明的网络都 `internal: true`，预览运行期无出站；开启时覆盖文件把它们写成 `internal: false`，之后部署的环境可访问外网（及宿主机网关），edge 网络不受影响（入站路径不变）。开关值由控制面 stamp 到每个 `preview_deploy` 的 `spec.AllowEgress`，所以改开关只在下一次部署生效，已运行的环境需重新部署。出站会削弱隔离，仅建议可信团队按需开启。`PUT /api/runners/{id}/preview-host/egress`（平台管理员，`{"egress": bool}`）。迁移 `migrations/070_compose_preview_egress.sql` 与 PostgreSQL 版，AutoMigrate 也会加。
@@ -53,8 +53,7 @@
   3. 其余 → 401。
 - 签发：`POST /api/preview-envs/:id/ticket`，要求调用者对该环境所属项目有读权限，返回 `{url}`（`<baseUrl>/?__lf=<ticket>`）。
 - 公开访问开关（`compose_preview_hosts.public_access`，默认开启；环境变量配置时为 `AGENTFLOW_COMPOSE_PREVIEW_PUBLIC`，`false`/`0`/`no`/`off` 关闭）：开启时 verify 对已拿到密钥的预览主机上的所有请求返回 200（仍记录最后访问时间），持票据的请求照常换 cookie。Caddy 路由不变，切换无需重新部署。runner 从心跳响应的 `previewPublic` 得知开关（只发给当前预览主机），变化后立即补发心跳并上报 `previewHost.publicAccess`；控制面只有在主机上报已生效后，列表才返回 `public: true`、`POST .../ticket` 才返回不带票据的 `{url, public: true}`，旧 runner 不上报因而继续走票据。切换不改 `version` 与密钥。`PUT /api/runners/{id}/preview-host/public`（平台管理员，`{"public": bool}`）。迁移 `migrations/069_compose_preview_public_access.sql` 与 PostgreSQL 版，AutoMigrate 也会加。
-- 应用自身登录（如 merchant-hub）在网关之后，互不影响。管理员密码由控制面为每个环境随机生成，随部署注入，对有读权限的用户可见。
-  `ponytail:` 密码明文存库，仅限 sandbox 预览环境；接入凭据加密存储后再迁移。
+- 应用自身登录（如 merchant-hub）在网关之后，互不影响。平台不了解应用的登录体系：登录账号放在项目凭据里，项目把需要告诉验收人的变量设为成员可见（§11）。
 
 ## 6. Runner 动作
 
@@ -83,7 +82,7 @@ preview_teardown：`down -v --remove-orphans --rmi local`、删路由并 reload�
 - LOOP 接入：`PreviewContract.Kind` 新增 `compose`（可选 `composeFile`）。启用后，复用现有合成预览节点的插入位置，节点执行改为：对 run 绑定的每个含 compose 文件的仓库，确保工作分支当前提交已推到远端，然后派发 `preview_deploy` 并等待；全部成功 → 节点成功并把 URL 写入节点输出；任一失败 → 节点失败（可重试）。仓库里没有 compose 文件 → 跳过该仓库并在日志说明。
 - 销毁触发：需求 MR 合并或关闭（`tracker/mr_delivery_sync.go` 观察到状态变化时）、需求转为 done/cancelled/closed、手动 `DELETE /api/preview-envs/:id`。销毁走 `preview_teardown`，成功后标记 destroyed。
 - API（写进 OpenAPI，handler 新建 `previewEnvHandlers`）：`GET /api/runs/:id/preview-envs`、`GET /api/issues/:id/preview-envs`、`POST /api/preview-envs/:id/ticket`、`DELETE /api/preview-envs/:id`。
-- Studio：run 详情与需求详情里显示预览环境卡片（状态、SHA、管理员账号密码、「打开预览」按钮 → ticket → 新标签页打开）。
+- Studio：run 详情与需求详情里显示预览环境卡片（状态、SHA、访问说明（§11）、「打开预览」按钮 → ticket → 新标签页打开）。
 
 ## 8. 实测数据（PoC）
 
@@ -137,7 +136,7 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
   - 单引号值：去掉引号，内容原样。双引号值：去掉引号，只处理 `\"` 与 `\\` 两种转义。
   - `${X}`、`$X` 一律按字面保存，不展开。
   - 同名变量重复、行无法解析时整份拒绝，并指出行号。
-- 变量名只校验语法（`^[A-Za-z_][A-Za-z0-9_]{0,127}$`），不套用沙箱保留名单；`LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD` 由平台占用，拒绝。
+- 变量名只校验语法（`^[A-Za-z_][A-Za-z0-9_]{0,127}$`），不套用沙箱保留名单；`LF_PREVIEW_ID` 由平台占用，拒绝（§11 起 `PREVIEW_ADMIN_PASSWORD` 不再保留）。
 - 值为单行，不能含换行或 NUL；多行内容（PEM 等）先 base64。
 - 沙箱保留名改在**绑定沙箱时**检查：`env-file` 凭据被选为对话或 LOOP 的沙箱凭据时，含保留名（`ValidateProjectCredentialVariable`）则拒绝绑定并指出变量。解析侧同理：沙箱路径的 `projectCredentialEnvironment` 保持现有校验，预览路径用只校验语法与平台占用名的版本（§10.7）。
 - 存储沿用 `project_credentials`：值加密后存 map，`Variables` 存变量名列表。
@@ -184,7 +183,7 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 
 控制面：
 
-- `completeComposePreview`（`internal/engine/compose_preview.go`，构造 `preview_deploy` 任务处）把环境的 `credential_id` 放进 `task.ProjectCredentialIDs`（单元素）。`Preview.Env` 仍只放 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`。
+- `completeComposePreview`（`internal/engine/compose_preview.go`，构造 `preview_deploy` 任务处）把环境的 `credential_id` 放进 `task.ProjectCredentialIDs`（单元素）。`Preview.Env` 只放 `LF_PREVIEW_ID`（§11 前还有 `PREVIEW_ADMIN_PASSWORD`）。
 - 领取循环（`internal/httpapi/runners.go`，`ClaimRunnerTask` 之后）现在在 `task.Sandbox == nil` 时直接返回，预览任务都走这条。新分支放在这个提前返回**之前**：`task.Action == preview_deploy && len(task.ProjectCredentialIDs) > 0` 时调用新增的 `Engine.ResolvePreviewCredentialEnv(ctx, task, runner)`（与现有 `Engine.ResolveRunProjectCredentialEnv` 同层），结果填入不入库的 `task.ProjectCredentialEnv`，同时填入不入库的 `task.ProjectCredentialKind`（供 runner 选择脱敏规则）。失败时与现有分支一样 `CompleteRunnerTask(..., RunnerTaskFailed, ...)` 后 `continue`。校验：
   1. 按 `task.Preview.EnvID` 取环境，状态为 `deploying`，`runner_id == runner.ID`，`credential_id` 与任务一致；
   2. 用 `deployed_by` 复核 `use, _ := domain.ProjectCredentialAccess(...)`；
@@ -245,7 +244,7 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
    - 非发起人不能改选择；客户端保存会话不能改 `preview_credential_id`；改项目后选择被清空；
    - 无使用权的请求人发布返回 403；发布后移出项目，领取失败；
    - runner task 入库内容不含凭据值（参照 `internal/repo/preview_envs_test.go` 的入库往返测试）；
-   - 凭据不能覆盖 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`；
+   - 凭据不能覆盖 `LF_PREVIEW_ID`；
    - override 的 `env_file` 只加在目标服务上；`format: raw` 值原样进入容器；仓库已有 `env_file` 时同名变量以凭据为准（`preview_docker_test.go` 集成测试）；
    - 换凭据或改值后同一 SHA 会重新部署；旧 `state.json` 在未选凭据时仍是 no-op；部署结束（含失败）后 `secrets/` 不存在；
    - `config` 失败、校验失败、`up` 失败三条路径上报的文本都已脱敏；长度 ≥ 6 的值被脱敏，短值保留；
@@ -256,7 +255,7 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 
 - **插值过滤。** 凭据变量进入 compose 进程环境前，去掉会改变 docker/compose 自身行为的名字：`PATH`、`HOME`、`USER`、`TMPDIR`、`XDG_RUNTIME_DIR` 与 `DOCKER_*`、`COMPOSE_*`、`BUILDKIT_*`、`BUILDX_*`。这些变量仍写进 env 文件、进入容器。
 - **不注入 `PATH`、`HOME`。** 本地端到端验证时，凭据里的 `PATH=/opt/evil` 覆盖了镜像的 `PATH`，`web` 容器连 `sh` 都找不到（exit 127），报错看不出原因。runner 写 env 文件前去掉这两个变量（插值本来就不带），凭据里仍可保存；确需修改的服务在 compose 的 `environment:` 里写。
-- **平台变量双重保护。** 控制面保存与解析时拒绝 `LF_PREVIEW_ID`、`PREVIEW_ADMIN_PASSWORD`；runner 另在写 env 文件前去掉它们，旧数据也不会把伪造值带进容器。
+- **平台变量双重保护。** 控制面保存与解析时拒绝 `LF_PREVIEW_ID`；runner 另在写 env 文件前去掉它们，旧数据也不会把伪造值带进容器。
 - **摘要密钥。** `EnvDigest` 用预览主机本地的 `<root>/env-digest.key`（首次部署时生成，0600）做 HMAC，不用预览密钥：轮换密钥不会让同 SHA 发布失去 no-op，手工配置、没有平台密钥的主机也能用。摘要只算 `KEY=VALUE`：注入服务列表来自该 SHA 的 compose 文件，SHA 不变它就不变。
 - **能力门槛。** `--preview-host` 的主机由心跳 `previewHost.envFileRaw` 判断，控制面在发布和领取时拒绝；手工配置的主机不上报该字段，由 runner 在部署时自行探测并失败说明。
 - **错误码。** 发布时凭据已删除或停用返回 409，请求人无使用权返回 403，两者都带 `code: preview_credential`。
@@ -271,3 +270,16 @@ runner（`--preview-host` 或 `LOOPFORGE_PREVIEW_HOST=1`；安装脚本 `--previ
 - 保存、恢复版本、发布时校验（`validateWorkflowPreviewCredential`）：仅项目 LOOP，保存人对项目凭据有使用权，凭据属于该项目且未停用；复制模板时清空。
 - 运行时（`Engine.LoopPreviewCredential`）在推送前检查：凭据仍存在且未停用、run 责任人有使用权、演示主机支持注入。任一不满足节点失败，不退回「不注入」。之后与对话共用 claim（`credential_id`、`deployed_by` = 责任人）、领取时解析与 runner 注入。
 - 已知边界：Main Bot 以用户身份调用 `workflows_save` 时同样能设置该字段，与沙箱凭据现状一致；需要限制时应给工具来源的请求加统一标记，另行处理。
+
+## 11. 访问方式重构（#115，已实施）
+
+平台对仓库只承诺三件事：compose 约定、网关准入、注入的环境变量（`LF_PREVIEW_ID` 与项目凭据）。应用怎么登录由仓库和项目决定，平台不推断，也不显示它不知道的账号。
+
+- **删除 `PREVIEW_ADMIN_PASSWORD`。** 它和 compose 演示环境一起加入，按 merchant-hub 的管理员登录设计，只对专门读取它的仓库有意义；其他仓库的卡片上显示的是一个应用不认识的账号（固定用户名 `preview`）。平台不再生成、注入、保存它（`preview_environments.admin_password` 由迁移 076 删除），列表去掉 `adminPassword` 与 `adminUser`，也不再把它列为保留变量名，项目可以自己用这个名字。
+- **凭据对所有部署生效。** 仓库多一项「演示环境凭据」（`Repository.previewCredentialId`，在仓库 payload 里，无 DDL）。注入顺序：部署自己的选择（对话「演示」面板选定的凭据、LOOP 步骤的 `preview.credentialId`）优先；没有时用每个仓库的默认；都没有则不注入。对话的选择分三种：`""` 仓库默认（新对话的默认值）、`none` 不注入、凭据 ID。仓库默认和其他选择一样在部署前按部署人校验（凭据存在、未停用、部署人有使用权、演示主机支持），不满足时这个仓库部署失败并说明，其余仓库照常部署。仓库换项目时清空默认值。
+- **成员可见变量与访问说明。** 凭据的每个变量可设为成员可见（`visible_variables`），并可写一段访问说明（`access_notes`，不超过 2000 字），用 `{{NAME}}` 引用成员可见的变量；保存时拒绝引用不在凭据里或不是成员可见的变量。能编辑凭据的人决定哪些值公开，这与能用凭据部署是两种权限。
+- **列表返回 `access` 与 `canOpen`。** 对项目读者，环境带上所注入凭据的 `access`（访问说明拆成文字与变量片段，值为凭据当前值；没有说明时列出全部成员可见变量），以及 `canOpen`（可访问且有读权限，取代原先用 `adminPassword` 判断）。值从凭据实时读取，部署后改过凭据时 `credentialStale` 提示重新部署。只解密成员可见的变量；非读者、平台工具结果（`ToolResultBody` 去掉 `access` 并把其中的值从 `lastError` 里替换为 `***`）、节点输出都不含这些值。节点输出在注入了凭据时写「访问方式见演示环境卡片」。
+- **界面。** 卡片的访问区显示 URL 和访问说明，值以掩码显示并带复制按钮；凭据编辑页每个变量有「成员可见」勾选，另有访问说明输入框；仓库设置里选演示环境凭据；对话「演示」面板的凭据下拉多出「仓库默认（仓库：凭据）」和「不注入凭据」。
+- **公开访问的提示。** 公开访问开启时网址是唯一的门槛，环境 ID 由需求与仓库算出、重新部署不变，链接只能算半公开。在登录页显示或预填测试账号，意味着拿到链接的人也能登录；演示环境只放测试数据和测试凭据。
+- **本仓库。** `.loopool/preview/compose.yaml` 改读凭据里的 `DEMO_ADMIN_PASSWORD`，没有时 `init` 失败并说明。
+

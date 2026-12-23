@@ -220,3 +220,11 @@ fork 自己的脚本，MySQL 与本目录的 PG 版同号：
 | 069_compose_preview_public_access | `compose_preview_hosts.public_access`，默认 true（已有行也为开启） | 可选：本目录 069；AutoMigrate 也会加 |
 | 070_compose_preview_egress | `compose_preview_hosts.egress`，默认 false（已有行也为关闭）；开关走部署任务，改后需重新部署才生效 | 可选：本目录 070；AutoMigrate 也会加 |
 | 071_preview_credentials | `preview_environments.credential_id` VARCHAR(64)、`deployed_by` BIGINT：预览部署注入的项目凭据与发起人 | 可选：本目录 071；AutoMigrate 也会加 |
+
+## 演示环境访问重构（迁移 076）
+
+fork 自己的脚本（#115），MySQL 与本目录的 PG 版同号：
+
+| 脚本 | 内容 | PG 结论 |
+|---|---|---|
+| 076_preview_access | `project_credentials.visible_variables`（JSON，成员可见的变量名）、`access_notes`（TEXT，访问说明）；删除 `preview_environments.admin_password`（平台不再生成、注入 `PREVIEW_ADMIN_PASSWORD`，已存的密码随列删除） | 可选：本目录 076；AutoMigrate 会加两列，新代码不写 `admin_password`（默认值为空），删列是清理。可重复执行，删列前先备份 |

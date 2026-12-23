@@ -18,7 +18,7 @@ import (
 // previewEnvHandlers owns compose preview environments: listing them per run
 // or requirement, minting the one-time ticket that opens one, and manual
 // teardown (docs/proposals/compose-preview-environments.md §7). Any
-// signed-in user may list environments; the admin password and tickets are
+// signed-in user may list environments; the access block and tickets are
 // limited to readers of the owning project (owner, members including
 // viewers, platform administrators).
 type previewEnvHandlers struct {
@@ -39,7 +39,7 @@ func (h *previewEnvHandlers) redactForOutsider(c *gin.Context, env *domain.Previ
 	if h.envReader(c, *env) {
 		return
 	}
-	env.AdminPassword = ""
+	env.Access, env.CanOpen = nil, false
 	// Credential variable names are project content.
 	if env.Credential != nil {
 		ref := *env.Credential
@@ -51,7 +51,7 @@ func (h *previewEnvHandlers) redactForOutsider(c *gin.Context, env *domain.Previ
 	}
 }
 
-// envReader decides who may see an environment's admin password and open it:
+// envReader decides who may see an environment's access block and open it:
 // readers of its project (owner, members including viewers, platform
 // administrators). An environment whose project is gone is refused; one
 // without a project is limited to platform administrators and the
@@ -81,14 +81,18 @@ type previewEnvList struct {
 	Enabled bool `json:"enabled"`
 	// Public says preview URLs open directly (public access is on and the
 	// preview host applies it); otherwise they open through the ticket.
-	Public    bool                        `json:"public"`
-	Reason    string                      `json:"reason,omitempty"`
-	AdminUser string                      `json:"adminUser"`
-	Items     []domain.PreviewEnvironment `json:"items"`
-	// PreviewCredential is the conversation's preview credential choice
-	// (conversation lists only; absent when none). CanSelectCredential is set
-	// for the conversation's creator, the only one who may change it.
-	PreviewCredential *domain.PreviewCredentialRef `json:"previewCredential,omitempty"`
+	Public bool                        `json:"public"`
+	Reason string                      `json:"reason,omitempty"`
+	Items  []domain.PreviewEnvironment `json:"items"`
+	// Conversation lists only. PreviewCredentialMode is the conversation's
+	// credential choice: "default" (each repository's default), "none" or
+	// "credential" (PreviewCredential). RepositoryCredentials lists the
+	// project repositories that have a default credential.
+	// CanSelectCredential is set for the conversation's creator, the only
+	// one who may change the choice.
+	PreviewCredentialMode string                        `json:"previewCredentialMode,omitempty"`
+	PreviewCredential     *domain.PreviewCredentialRef  `json:"previewCredential,omitempty"`
+	RepositoryCredentials []previewRepositoryCredential `json:"repositoryCredentials,omitempty"`
 	// Egress is the preview host's outbound switch for new deploys.
 	Egress              bool `json:"egress"`
 	CanSelectCredential bool `json:"canSelectCredential,omitempty"`
@@ -117,7 +121,7 @@ func (h *previewEnvHandlers) respondList(c *gin.Context, items []domain.PreviewE
 	out := extra
 	out.Egress = cfg.Egress
 	out.Retention = h.retentionOf(items, session)
-	out.Enabled, out.Public, out.Reason, out.AdminUser, out.Items = reason == "", reason == "" && h.publicOn(), reason, engine.PreviewAdminUser, items
+	out.Enabled, out.Public, out.Reason, out.Items = reason == "", reason == "" && h.publicOn(), reason, items
 	c.JSON(http.StatusOK, out)
 }
 
@@ -332,9 +336,18 @@ func (h *previewEnvHandlers) conversationEnvs(c *gin.Context) {
 		return
 	}
 	var extra previewEnvList
-	if s.PreviewCredentialID != "" {
-		meta, found, err := h.repo.ProjectCredential(c.Request.Context(), s.ProjectID, s.PreviewCredentialID)
-		extra.PreviewCredential = previewCredentialRef(s.PreviewCredentialID, meta, found && err == nil)
+	switch id := strings.TrimSpace(s.PreviewCredentialID); id {
+	case domain.PreviewCredentialNone:
+		extra.PreviewCredentialMode = "none"
+	case "":
+		extra.PreviewCredentialMode = "default"
+	default:
+		extra.PreviewCredentialMode = "credential"
+		meta, found, err := h.repo.ProjectCredential(c.Request.Context(), s.ProjectID, id)
+		extra.PreviewCredential = previewCredentialRef(id, meta, found && err == nil)
+	}
+	if s.ProjectID != "" && sessionSupportsProjectCredentials(s) {
+		extra.RepositoryCredentials = h.repositoryCredentials(c, s.ProjectID)
 	}
 	extra.CanSelectCredential = s.UserID == user.ID && user.ID > 0 && s.ProjectID != "" && sessionSupportsProjectCredentials(s)
 	h.respondList(c, withoutSupersededEnvs(h.repo.PreviewEnvironmentsByConversation(s.ID, s.IssueID)), &s, extra)
@@ -409,7 +422,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "对话借用了 LOOP 工作区，部署演示环境会推送 LOOP 的工作分支，需要项目写权限"})
 		return
 	}
-	credentialID, status, problem := h.conversationPreviewCredential(c, s, user.ID)
+	credentialID, repositoryDefaults, status, problem := h.conversationPreviewCredential(c, s, user.ID)
 	if problem != "" {
 		c.JSON(status, gin.H{"error": problem, "code": "preview_credential"})
 		return
@@ -439,7 +452,7 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 		var startErr error
 		result, startErr = h.engine.StartConversationPreview(context.WithoutCancel(c.Request.Context()), engine.ConversationPreviewRequest{
 			ConversationID: s.ID, ProjectID: s.ProjectID, IssueID: s.IssueID, WorkspaceRunID: s.WorkspaceRunID,
-			RequesterID: user.ID, CredentialID: credentialID, Repositories: repos, Branch: body.Branch, Branches: body.Branches, Checkouts: h.assistant.workspaceCheckouts,
+			RequesterID: user.ID, CredentialID: credentialID, RepositoryDefaults: repositoryDefaults, Repositories: repos, Branch: body.Branch, Branches: body.Branches, Checkouts: h.assistant.workspaceCheckouts,
 		})
 		return startErr
 	})
@@ -467,5 +480,5 @@ func (h *previewEnvHandlers) deployConversation(c *gin.Context) {
 	for i := range result.Items {
 		h.redactForOutsider(c, &result.Items[i])
 	}
-	c.JSON(http.StatusAccepted, gin.H{"enabled": true, "adminUser": engine.PreviewAdminUser, "items": result.Items, "skipped": result.Skipped, "errors": result.Errors})
+	c.JSON(http.StatusAccepted, gin.H{"enabled": true, "items": result.Items, "skipped": result.Skipped, "errors": result.Errors})
 }

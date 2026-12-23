@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -49,15 +51,15 @@ func TestPreviewEnvHandlersAccessAndTicket(t *testing.T) {
 	if err := st.PutRun(domain.Run{ID: "pe-run", Status: "waiting", ExecutionContext: domain.TelemetryContext{ProjectID: "pe-proj", IssueID: "pe-issue"}, Nodes: map[string]*domain.NodeRun{}}); err != nil {
 		t.Fatal(err)
 	}
-	ready := domain.PreviewEnvironment{ID: domain.PreviewEnvID("pe-issue", "repo"), ProjectID: "pe-proj", IssueID: "pe-issue", RepositoryID: "repo", LastRunID: "pe-run", Status: domain.PreviewEnvReady, AdminPassword: "secret-pw"}
+	ready := domain.PreviewEnvironment{ID: domain.PreviewEnvID("pe-issue", "repo"), ProjectID: "pe-proj", IssueID: "pe-issue", RepositoryID: "repo", LastRunID: "pe-run", Status: domain.PreviewEnvReady}
 	deploying := domain.PreviewEnvironment{ID: domain.PreviewEnvID("pe-issue", "repo2"), ProjectID: "pe-proj", IssueID: "pe-issue", RepositoryID: "repo2", Status: domain.PreviewEnvDeploying}
 	if err := st.PutRun(domain.Run{ID: "pe-solo-run", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ResponsibleUserID: users["pe-viewer"].ID}, Nodes: map[string]*domain.NodeRun{}}); err != nil {
 		t.Fatal(err)
 	}
 	// No project: only platform admins and the run's responsible user. A
 	// project that no longer exists: nobody but admins.
-	solo := domain.PreviewEnvironment{ID: domain.PreviewEnvID("pe-solo-run", "repo"), RepositoryID: "repo", LastRunID: "pe-solo-run", Status: domain.PreviewEnvReady, AdminPassword: "solo-pw"}
-	orphan := domain.PreviewEnvironment{ID: domain.PreviewEnvID("orphan", "repo"), ProjectID: "gone", LastRunID: "pe-solo-run", Status: domain.PreviewEnvReady, AdminPassword: "orphan-pw"}
+	solo := domain.PreviewEnvironment{ID: domain.PreviewEnvID("pe-solo-run", "repo"), RepositoryID: "repo", LastRunID: "pe-solo-run", Status: domain.PreviewEnvReady}
+	orphan := domain.PreviewEnvironment{ID: domain.PreviewEnvID("orphan", "repo"), ProjectID: "gone", LastRunID: "pe-solo-run", Status: domain.PreviewEnvReady}
 	for _, env := range []domain.PreviewEnvironment{ready, deploying, solo, orphan} {
 		if err := repo.SeedPreviewEnvironment(st, env, ""); err != nil {
 			t.Fatal(err)
@@ -81,11 +83,11 @@ func TestPreviewEnvHandlersAccessAndTicket(t *testing.T) {
 		return out
 	}
 
-	// Members (viewers included) see the password; outsiders do not.
-	if got := list("pe-viewer", h.runEnvs, "pe-run"); len(got.Items) != 1 || got.Items[0].AdminPassword != "secret-pw" || got.Enabled || got.AdminUser != "preview" {
+	// Members (viewers included) may open a ready environment; outsiders may not.
+	if got := list("pe-viewer", h.runEnvs, "pe-run"); len(got.Items) != 1 || !got.Items[0].CanOpen || got.Enabled {
 		t.Fatalf("viewer run list = %+v", got)
 	}
-	if got := list("pe-viewer", h.issueEnvs, "pe-issue"); len(got.Items) != 2 || got.Items[0].AdminPassword != "secret-pw" {
+	if got := list("pe-viewer", h.issueEnvs, "pe-issue"); len(got.Items) != 2 || !got.Items[0].CanOpen || got.Items[1].CanOpen {
 		t.Fatalf("viewer issue list = %+v", got)
 	}
 	// Project content needs membership: outsiders get 403, not a redacted list.
@@ -134,11 +136,11 @@ func TestPreviewEnvHandlersAccessAndTicket(t *testing.T) {
 	}
 	for user, visible := range map[string]bool{"pe-viewer": true, "pe-outsider": false} {
 		got := list(user, h.runEnvs, "pe-solo-run")
-		seen := map[string]string{}
+		seen := map[string]bool{}
 		for _, item := range got.Items {
-			seen[item.ID] = item.AdminPassword
+			seen[item.ID] = item.CanOpen
 		}
-		if (seen[solo.ID] == "solo-pw") != visible || seen[orphan.ID] != "" {
+		if seen[solo.ID] != visible || seen[orphan.ID] {
 			t.Fatalf("%s project-less list = %+v", user, got.Items)
 		}
 	}
@@ -211,6 +213,7 @@ func TestPreviewEnvRoutesRegistered(t *testing.T) {
 
 func TestConversationPreviewEnvHandlers(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_PROJECT_CREDENTIAL_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	st, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +235,14 @@ func TestConversationPreviewEnvHandlers(t *testing.T) {
 	if err := st.PutAssistantSession(creator, domain.AssistantSession{ID: "cp-conv", Title: "c", ProjectID: "cp-proj"}); err != nil {
 		t.Fatal(err)
 	}
-	env := domain.PreviewEnvironment{ID: domain.PreviewEnvID("cp-conv", "repo"), ProjectID: "cp-proj", ConversationID: "cp-conv", RepositoryID: "repo", Status: domain.PreviewEnvReady, AdminPassword: "conv-pw"}
+	// The environment injects a credential with one member-visible variable.
+	login, secret := "conv-pw", "sk-hidden"
+	if _, err := st.SaveProjectCredential(t.Context(), "cp-proj", "cp-cred", true, domain.ProjectCredentialInput{Name: "demo", Kind: domain.ProjectCredentialEnvFile,
+		Fields:           []domain.ProjectCredentialVariableInput{{Name: "DEMO_PASSWORD", Value: &login}, {Name: "API_KEY", Value: &secret}},
+		VisibleVariables: []string{"DEMO_PASSWORD"}, AccessNotes: "admin / {{DEMO_PASSWORD}}"}); err != nil {
+		t.Fatal(err)
+	}
+	env := domain.PreviewEnvironment{ID: domain.PreviewEnvID("cp-conv", "repo"), ProjectID: "cp-proj", ConversationID: "cp-conv", RepositoryID: "repo", Status: domain.PreviewEnvReady, CredentialID: "cp-cred"}
 	if err := repo.SeedPreviewEnvironment(st, env, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +258,8 @@ func TestConversationPreviewEnvHandlers(t *testing.T) {
 		return rec
 	}
 
-	// Listing: project readers see the password; a signed-in outsider reads
-	// the conversation by link but not the password.
+	// Listing: project readers see the access block; a signed-in outsider
+	// reads the conversation by link but not the access block.
 	longErr := domain.PreviewEnvironment{ID: "pe-long", ProjectID: "cp-proj", ConversationID: "cp-conv", RepositoryID: "repo2", Status: domain.PreviewEnvFailed, LastError: strings.Repeat("e", 3000)}
 	if err := repo.SeedPreviewEnvironment(st, longErr, ""); err != nil {
 		t.Fatal(err)
@@ -267,11 +277,26 @@ func TestConversationPreviewEnvHandlers(t *testing.T) {
 	if err := st.DB.Exec("DELETE FROM preview_environments WHERE id = ?", "pe-long").Error; err != nil {
 		t.Fatal(err)
 	}
-	for user, password := range map[string]string{"cp-viewer": "conv-pw", "cp-outsider": ""} {
+	for user, reader := range map[string]bool{"cp-viewer": true, "cp-outsider": false} {
 		rec := call(user, h.conversationEnvs, http.MethodGet)
 		var got previewEnvList
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Items) != 1 || got.Items[0].AdminPassword != password {
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Items) != 1 || got.Items[0].CanOpen != reader || (got.Items[0].Access != nil) != reader {
 			t.Fatalf("%s list = %d %s", user, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Fatalf("%s list carries a secret variable", user)
+		}
+		if reader {
+			a := got.Items[0].Access
+			want := []domain.PreviewAccessSegment{{Text: "admin / "}, {Variable: "DEMO_PASSWORD", Value: login}}
+			if !reflect.DeepEqual(a.Notes, want) || len(a.Variables) != 1 || a.Variables[0] != (domain.PreviewAccessVariable{Name: "DEMO_PASSWORD", Value: login}) {
+				t.Fatalf("access = %+v", a)
+			}
+			// No choice made: the conversation uses repository defaults,
+			// and "repo" has none, so the cp-cred environment is stale.
+			if got.PreviewCredentialMode != "default" || !got.Items[0].CredentialStale {
+				t.Fatalf("mode = %q stale = %v", got.PreviewCredentialMode, got.Items[0].CredentialStale)
+			}
 		}
 	}
 	// Each environment carries its retention rule for the card: with the
@@ -332,11 +357,11 @@ func TestConversationPreviewEnvHandlers(t *testing.T) {
 	}
 
 	// Main Bot tools: current resolves to the conversation and the result
-	// never carries the password, even for a project reader.
+	// never carries the access block, even for a project reader.
 	ctx := withConversationSession(context.Background(), "cp-conv")
 	ctx = withAssistantExecMode(ctx, assistantExecMode{AutoWrite: true})
 	text, err := asst.callAssistantPlatform(ctx, users["cp-owner"], "cp-proj", assistantMCPCall{Tool: "preview_envs_list", Arguments: map[string]any{"path": map[string]any{"id": "current"}}})
-	if err != nil || !strings.Contains(text, env.ID) || strings.Contains(text, "conv-pw") || strings.Contains(text, "adminPassword") {
+	if err != nil || !strings.Contains(text, env.ID) || strings.Contains(text, "conv-pw") || strings.Contains(text, `"access"`) {
 		t.Fatalf("preview_envs_list tool = %s %v", text, err)
 	}
 	deploy := assistantMCPCall{Tool: "preview_envs_deploy", Arguments: map[string]any{"path": map[string]any{"id": "current"}}}
@@ -433,11 +458,12 @@ func TestConversationLifecycleTearsDownPreviews(t *testing.T) {
 	}
 }
 
-// S2: outsiders get a truncated lastError without the password; tool results
-// never carry the password, even inside lastError.
+// S2: tool results never carry member-visible credential values, even
+// inside lastError, which is also truncated.
 func TestPreviewEnvLastErrorRedaction(t *testing.T) {
 	long := strings.Repeat("x", 2000) + " pw-secret"
-	body, _ := json.Marshal(previewEnvList{Items: []domain.PreviewEnvironment{{ID: "pe-1", AdminPassword: "pw-secret", LastError: "boom pw-secret " + long}}})
+	access := &domain.PreviewAccess{Notes: []domain.PreviewAccessSegment{{Variable: "P", Value: "pw-secret"}}, Variables: []domain.PreviewAccessVariable{{Name: "P", Value: "pw-secret"}}}
+	body, _ := json.Marshal(previewEnvList{Items: []domain.PreviewEnvironment{{ID: "pe-1", Access: access, LastError: "boom pw-secret " + long}}})
 	out := string(mcpserver.ToolResultBody(application.Operation{Path: "/api/assistant/sessions/{id}/preview-envs"}, body))
 	if strings.Contains(out, "pw-secret") || !strings.Contains(out, "boom ***") || len(out) > 1500 {
 		t.Fatalf("tool result = %s", out)

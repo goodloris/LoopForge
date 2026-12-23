@@ -2,6 +2,21 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased
+
+**Before you upgrade (from 0.17.0)**:
+
+- **Back up the database and `.env` yourself** (see [Backing up before an upgrade](docs/deployment.md#backing-up-before-an-upgrade)).
+- **Demo environments no longer get `PREVIEW_ADMIN_PASSWORD`, and cards no longer show a `preview` account** (#115). The platform does not know how an application signs in, so it now injects only `LF_PREVIEW_ID`. A repository whose compose file reads `PREVIEW_ADMIN_PASSWORD` fails or starts without that password on its next deploy. Before upgrading, create a project credential with that variable (the name is no longer reserved) or a renamed one such as `DEMO_ADMIN_PASSWORD`, mark it visible to members, write its access notes (for example `admin / {{DEMO_ADMIN_PASSWORD}}`), choose it as the repository's demo environment credential, and redeploy. Running environments keep the old value in their containers until then. This repository's own `.loopool/preview/compose.yaml` now reads `DEMO_ADMIN_PASSWORD`.
+
+**Upgrading an existing installation (from 0.17.0)**:
+1. `./start.sh pull` as usual. No manual SQL is needed: startup AutoMigrate adds the two new credential columns.
+2. Optional cleanup for #115: `migrations/076_preview_access.sql` (MySQL) or `migrations/postgres/076_preview_access.sql` drops `preview_environments.admin_password` with the stored passwords; AutoMigrate adds the two new credential columns either way.
+
+### Changes
+
+- Demo environment access (#115). Repositories get a default **演示环境凭据**, injected whenever a deploy chooses none: by LOOP **部署演示环境** steps without their own credential and by conversations left on the new default 仓库默认 (the 演示 tab can still pick one credential, or 不注入凭据). Each variable of a project credential can be marked visible to members, and the credential can carry access notes that reference them as `{{NAME}}`. Demo environment cards show those notes, with values masked and a copy button, to project readers only; Main Bot tool results and node output never contain them. The 管理员账号 row, `adminPassword` and `adminUser` are removed from cards and the API, and **打开演示环境** follows the new `canOpen` field.
+
 ## 0.17.0 — Upstream v0.4.6 sync, demo environments and LOOP demo credentials
 
 Released: 2026-12-21

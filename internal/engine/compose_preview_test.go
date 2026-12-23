@@ -278,10 +278,10 @@ func TestDeployComposePreviews(t *testing.T) {
 	}
 	envID := domain.PreviewEnvID("issue-1", "repo-a")
 	env, ok := e.repo.PreviewEnvironment(envID)
-	if !ok || env.Status != domain.PreviewEnvReady || env.SHA != withSHA || env.URL != cfg.URL(envID) || env.AdminPassword == "" || env.LastRunID != run.ID || env.Branch != "with" {
+	if !ok || env.Status != domain.PreviewEnvReady || env.SHA != withSHA || env.URL != cfg.URL(envID) || env.CredentialID != "" || env.LastRunID != run.ID || env.Branch != "with" {
 		t.Fatalf("env = %+v %v", env, ok)
 	}
-	if !strings.Contains(out, env.URL) || !strings.Contains(out, "repo-b：已跳过") || strings.Contains(out, env.AdminPassword) {
+	if !strings.Contains(out, env.URL) || !strings.Contains(out, "repo-b：已跳过") || strings.Contains(out, "管理员") || strings.Contains(out, "访问方式") {
 		t.Fatalf("output = %s", out)
 	}
 	if _, ok := e.repo.PreviewEnvironment(domain.PreviewEnvID("issue-1", "repo-b")); ok {
@@ -293,19 +293,19 @@ func TestDeployComposePreviews(t *testing.T) {
 	}
 	spec, inv := tasks[0].Preview, tasks[0].Invocation
 	if tasks[0].Action != domain.RunnerTaskActionPreviewDeploy || tasks[0].RunnerID != runner.ID || spec.EnvID != envID || spec.SHA != withSHA || spec.Ref != "with" ||
-		spec.Host != cfg.Host(envID) || spec.Env["PREVIEW_ADMIN_PASSWORD"] != env.AdminPassword || spec.Env["LF_PREVIEW_ID"] != envID || spec.AllowEgress ||
+		spec.Host != cfg.Host(envID) || len(spec.Env) != 1 || spec.Env["LF_PREVIEW_ID"] != envID || len(tasks[0].ProjectCredentialIDs) != 0 || spec.AllowEgress ||
 		inv == nil || inv.GitHTTPUserID != 1 || len(inv.Repositories) != 1 || inv.Repositories[0].CloneURL != bare {
 		t.Fatalf("task = %+v spec=%+v inv=%+v", tasks[0], spec, inv)
 	}
 
-	// Same SHA rerun: same env, URL and password; the runner decides no-op.
+	// Same SHA rerun: same env and URL; the runner decides no-op.
 	rerun := run
 	rerun.ID = "run-preview-2"
 	if _, err := e.deployComposePreviews(ctx, rerun, domain.PreviewDeployNodeID, cfg, runner, previewHeads(rerun, withSHA, withoutSHA)); err != nil {
 		t.Fatal(err)
 	}
 	again, _ := e.repo.PreviewEnvironment(envID)
-	if again.AdminPassword != env.AdminPassword || again.URL != env.URL || again.LastRunID != "run-preview-2" || !again.CreatedAt.Equal(env.CreatedAt) {
+	if again.URL != env.URL || again.LastRunID != "run-preview-2" || !again.CreatedAt.Equal(env.CreatedAt) {
 		t.Fatalf("rerun env = %+v", again)
 	}
 	if n := len(fake.dispatched()); n != 2 {
@@ -355,7 +355,7 @@ func TestDeployComposePreviews(t *testing.T) {
 
 	// R3: a restarted attempt of the same run takes over its own fresh
 	// deploying claim; another run is told to retry later.
-	if err := repo.SeedPreviewEnvironment(e.repo, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", IssueID: "issue-1", RepositoryID: "repo-a", LastRunID: run.ID, Status: domain.PreviewEnvDeploying, AdminPassword: env.AdminPassword}, "crashed-attempt"); err != nil {
+	if err := repo.SeedPreviewEnvironment(e.repo, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", IssueID: "issue-1", RepositoryID: "repo-a", LastRunID: run.ID, Status: domain.PreviewEnvDeploying}, "crashed-attempt"); err != nil {
 		t.Fatal(err)
 	}
 	other := run
@@ -366,7 +366,7 @@ func TestDeployComposePreviews(t *testing.T) {
 	if _, err := e.deployComposePreviews(ctx, run, domain.PreviewDeployNodeID, cfg, runner, previewHeads(run, withSHA, withoutSHA)); err != nil {
 		t.Fatalf("same-run retry: %v", err)
 	}
-	if cur, _ := e.repo.PreviewEnvironment(envID); cur.Status != domain.PreviewEnvReady || cur.AdminPassword != env.AdminPassword {
+	if cur, _ := e.repo.PreviewEnvironment(envID); cur.Status != domain.PreviewEnvReady {
 		t.Fatalf("same-run retry env = %+v", cur)
 	}
 
@@ -520,9 +520,8 @@ func TestExecuteComposePreviewNodeOutcome(t *testing.T) {
 	}
 }
 
-// The full node path: push the local checkout, deploy, and check that no
-// run-level view carries the admin password (B1).
-func TestComposePreviewNodeKeepsPasswordOutOfRunViews(t *testing.T) {
+// The full node path: push the local checkout and deploy.
+func TestComposePreviewNodePushesAndDeploys(t *testing.T) {
 	st, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -563,25 +562,12 @@ func TestComposePreviewNodeKeepsPasswordOutOfRunViews(t *testing.T) {
 	e.executeComposePreviewNode(context.Background(), run.ID, node, 1, 0)
 
 	env, ok := st.PreviewEnvironment(domain.PreviewEnvID("issue-b1", "repo-a"))
-	if !ok || env.Status != domain.PreviewEnvReady || env.AdminPassword == "" {
+	if !ok || env.Status != domain.PreviewEnvReady {
 		t.Fatalf("env = %+v %v", env, ok)
 	}
 	state, _ := st.RunState(run.ID)
 	if nr := state.Nodes[node.ID]; nr.Status != "succeeded" || !strings.Contains(nr.Output, env.URL) {
 		t.Fatalf("node = %+v", nr)
-	}
-	e.flushAllObservations()
-	view, _ := st.RunView(run.ID)
-	stream, _ := st.RunStreamView(run.ID)
-	telemetry, err := st.QueryRunTelemetry(run.ID, "", "", 0, 0, false, false, 1000)
-	if err != nil || len(telemetry.Events) == 0 {
-		t.Fatalf("telemetry = %+v %v", telemetry, err)
-	}
-	for name, v := range map[string]any{"state": state, "view": view, "stream": stream, "telemetry": telemetry} {
-		raw, _ := json.Marshal(v)
-		if strings.Contains(string(raw), env.AdminPassword) {
-			t.Fatalf("run %s exposes the admin password", name)
-		}
 	}
 }
 

@@ -329,8 +329,8 @@ func TestPreviewCaddyRoute(t *testing.T) {
 
 func TestPreviewComposeEnvHidesRunnerSecrets(t *testing.T) {
 	host := []string{"PATH=/usr/bin", "HOME=/home/r", "DOCKER_HOST=unix:///x", "LOOPFORGE_PREVIEW_SECRET=s", "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=t"}
-	got := previewComposeEnv("pe-1", map[string]string{"PREVIEW_ADMIN_PASSWORD": "pw", "LF_PREVIEW_ID": "spoof", "A=B": "x"}, host)
-	want := []string{"PATH=/usr/bin", "HOME=/home/r", "DOCKER_HOST=unix:///x", "DOCKER_BUILDKIT=1", "PREVIEW_ADMIN_PASSWORD=pw", "LF_PREVIEW_ID=pe-1"}
+	got := previewComposeEnv("pe-1", map[string]string{"DEMO_PASSWORD": "pw", "LF_PREVIEW_ID": "spoof", "A=B": "x"}, host)
+	want := []string{"PATH=/usr/bin", "HOME=/home/r", "DOCKER_HOST=unix:///x", "DOCKER_BUILDKIT=1", "DEMO_PASSWORD=pw", "LF_PREVIEW_ID=pe-1"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("env = %q", got)
 	}

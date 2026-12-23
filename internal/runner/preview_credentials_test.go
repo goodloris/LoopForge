@@ -15,10 +15,11 @@ import (
 
 func TestPreviewInterpolationEnvPlatformWinsAndDockerKept(t *testing.T) {
 	got := previewInterpolationEnv(
-		map[string]string{"API_KEY": "k", "PREVIEW_ADMIN_PASSWORD": "spoof", "DOCKER_HOST": "tcp://evil", "COMPOSE_FILE": "x", "PATH": "/evil", "AGENTFLOW_X": "ok"},
-		map[string]string{"PREVIEW_ADMIN_PASSWORD": "pw", "LF_PREVIEW_ID": "pe-1"},
+		map[string]string{"API_KEY": "k", "LF_PREVIEW_ID": "spoof", "PREVIEW_ADMIN_PASSWORD": "own", "DOCKER_HOST": "tcp://evil", "COMPOSE_FILE": "x", "PATH": "/evil", "AGENTFLOW_X": "ok"},
+		map[string]string{"LF_PREVIEW_ID": "pe-1"},
 	)
-	want := map[string]string{"API_KEY": "k", "AGENTFLOW_X": "ok", "PREVIEW_ADMIN_PASSWORD": "pw", "LF_PREVIEW_ID": "pe-1"}
+	// PREVIEW_ADMIN_PASSWORD is no longer the platform's: a credential's own value passes.
+	want := map[string]string{"API_KEY": "k", "AGENTFLOW_X": "ok", "PREVIEW_ADMIN_PASSWORD": "own", "LF_PREVIEW_ID": "pe-1"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("env = %v, want %v", got, want)
 	}

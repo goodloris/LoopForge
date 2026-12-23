@@ -56,8 +56,7 @@ func TestConversationComposePreview(t *testing.T) {
 	fake := startFakePreviewRunner(t, e, func(task domain.RunnerTask) (string, string, string) {
 		<-gate
 		if fail {
-			// Container logs can echo the injected password.
-			return domain.RunnerTaskFailed, "", "compose up: boom PREVIEW_ADMIN_PASSWORD=" + task.Preview.Env["PREVIEW_ADMIN_PASSWORD"]
+			return domain.RunnerTaskFailed, "", "compose up: boom"
 		}
 		raw, _ := json.Marshal(domain.RunnerPreviewResult{Status: domain.PreviewEnvReady, SHA: task.Preview.SHA})
 		return domain.RunnerTaskSuccess, string(raw), ""
@@ -90,11 +89,12 @@ func TestConversationComposePreview(t *testing.T) {
 	}
 	gate <- struct{}{}
 	env := waitPreviewStatus(t, e, envID, domain.PreviewEnvReady)
-	if env.SHA != withSHA || env.AdminPassword == "" || env.LastRunID != run.ID {
+	if env.SHA != withSHA || env.LastRunID != run.ID || env.CredentialID != "" {
 		t.Fatalf("ready env = %+v", env)
 	}
 	tasks := fake.dispatched()
-	if len(tasks) != 1 || tasks[0].Preview.Ref != "with" || tasks[0].Preview.SHA != withSHA || tasks[0].Invocation.GitHTTPUserID != 1 {
+	// The platform injects only LF_PREVIEW_ID; no password is generated.
+	if len(tasks) != 1 || len(tasks[0].Preview.Env) != 1 || tasks[0].Preview.Env["LF_PREVIEW_ID"] != envID || tasks[0].Preview.Ref != "with" || tasks[0].Preview.SHA != withSHA || tasks[0].Invocation.GitHTTPUserID != 1 {
 		t.Fatalf("tasks = %+v", tasks)
 	}
 
@@ -104,7 +104,7 @@ func TestConversationComposePreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate <- struct{}{}
-	if failed := waitPreviewStatus(t, e, envID, domain.PreviewEnvFailed); !strings.Contains(failed.LastError, "boom PREVIEW_ADMIN_PASSWORD=***") || strings.Contains(failed.LastError, env.AdminPassword) || failed.AdminPassword != env.AdminPassword {
+	if failed := waitPreviewStatus(t, e, envID, domain.PreviewEnvFailed); !strings.Contains(failed.LastError, "boom") {
 		t.Fatalf("failed env = %+v", failed)
 	}
 	fail = false
@@ -136,19 +136,6 @@ func TestConversationComposePreview(t *testing.T) {
 	}
 	if n := len(fake.dispatched()); n != before {
 		t.Fatalf("refused deploys dispatched %d tasks", n-before)
-	}
-
-	// No run-level view of the conversation workspace carries a password.
-	e.flushAllObservations()
-	telemetry, err := st.QueryRunTelemetry(run.ID, "", "", 0, 0, false, false, 1000)
-	if err != nil || len(telemetry.Events) == 0 {
-		t.Fatalf("telemetry = %+v %v", telemetry, err)
-	}
-	raw, _ := json.Marshal(telemetry)
-	for _, env := range st.PreviewEnvironmentsByConversation("conv-1", "issue-1") {
-		if strings.Contains(string(raw), env.AdminPassword) {
-			t.Fatal("conversation telemetry exposes the admin password")
-		}
 	}
 }
 
@@ -616,7 +603,7 @@ func TestConversationPreviewKeepsPinnedEnvironment(t *testing.T) {
 				if takeover.Load() && task.Preview.EnvID == tc.newer {
 					// An SOP run of the requirement redeploys the leftover
 					// through the regular claim while this deploy runs.
-					sopEnv := domain.PreviewEnvironment{ID: tc.older, ProjectID: "proj", IssueID: "issue-pin", RepositoryID: "repo-a", RunnerID: cfg.RunnerID, LastRunID: "sop-pin", Branch: "with", URL: cfg.URL(tc.older), AdminPassword: "x"}
+					sopEnv := domain.PreviewEnvironment{ID: tc.older, ProjectID: "proj", IssueID: "issue-pin", RepositoryID: "repo-a", RunnerID: cfg.RunnerID, LastRunID: "sop-pin", Branch: "with", URL: cfg.URL(tc.older)}
 					if _, ok, err := st.ClaimPreviewEnvironmentDeploy(sopEnv, "sop-nonce", time.Now().Add(-time.Hour)); err != nil || !ok {
 						t.Errorf("SOP claim = %v %v", ok, err)
 					}
@@ -640,7 +627,7 @@ func TestConversationPreviewKeepsPinnedEnvironment(t *testing.T) {
 			issueOf := map[string]string{convKey: "", issueKey: "issue-pin"}
 			for _, env := range []domain.PreviewEnvironment{
 				{ID: tc.older, RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-2 * time.Hour)},
-				{ID: tc.newer, RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-time.Hour), AdminPassword: "kept-pw"},
+				{ID: tc.newer, RepositoryID: "repo-a", LastRunID: ws.ID, DeployedAt: now.Add(-time.Hour)},
 				{ID: sopKey, IssueID: "issue-sop", RepositoryID: "repo-b", LastRunID: sop.ID, DeployedAt: now},
 			} {
 				if env.IssueID == "" {
@@ -695,7 +682,7 @@ func TestConversationPreviewKeepsPinnedEnvironment(t *testing.T) {
 			takeover.Store(tc.takeover)
 			publish()
 			ready := waitPreviewStatus(t, e, tc.newer, domain.PreviewEnvReady)
-			if ready.SHA != withSHA || ready.URL != cfg.URL(tc.newer) || ready.AdminPassword != "kept-pw" || ready.IssueID != "" || ready.Branch != "with" {
+			if ready.SHA != withSHA || ready.URL != cfg.URL(tc.newer) || ready.IssueID != "" || ready.Branch != "with" {
 				t.Fatalf("pinned env = %+v", ready)
 			}
 			if tc.takeover {

@@ -7,8 +7,9 @@ import "./preview-envs-panel.css";
 // Compose preview environments of a conversation, called 演示环境 in the
 // chat (demo-envs.js). Mirrors the run and
 // requirement cards of the management pages (web/app/preview-envs.js): status,
-// commit, branch, URL, the preview account password for project readers,
-// open through a one-time ticket (or directly with public access), destroy.
+// commit, branch, URL, the injected credential's access notes and
+// member-visible values for project readers, open through a one-time ticket
+// (or directly with public access), destroy.
 
 export const PREVIEW_ENV_STATUS = {
   deploying: ["部署中", "info"],
@@ -37,7 +38,44 @@ export function previewEnvDirectURL(env, publicAccess) {
   return publicAccess && env.status === "ready" && /^https?:\/\//.test(env.url || "") ? `${env.url}/` : "";
 }
 
-function PreviewEnvCard({ env, adminUser, retention, onChanged, readOnly, publicAccess }) {
+const MASK = "••••••••";
+
+// SecretValue is a member-visible value: masked, with a copy button.
+function SecretValue({ name, value }) {
+  return (
+    <>
+      <code className="preview-env-secret" title={name}>
+        {MASK}
+      </code>
+      <button type="button" className="preview-env-link" aria-label={`复制 ${name}`} onClick={() => navigator.clipboard?.writeText(value || "")}>
+        复制
+      </button>
+    </>
+  );
+}
+
+// PreviewEnvAccess is the project's access notes (with {{NAME}} values) or,
+// without notes, the member-visible variables; null when nothing is shown.
+export function PreviewEnvAccess({ access }) {
+  if (!access) return null;
+  const notes = access.notes || [];
+  if (notes.length) {
+    return (
+      <div className="preview-env-notes">
+        {notes.map((seg, i) => (seg.variable ? <SecretValue key={i} name={seg.variable} value={seg.value} /> : <span key={i}>{seg.text}</span>))}
+      </div>
+    );
+  }
+  const variables = access.variables || [];
+  if (!variables.length) return null;
+  return variables.map((v) => (
+    <div key={v.name} className="preview-env-variable">
+      <code>{v.name}</code> <SecretValue name={v.name} value={v.value} />
+    </div>
+  ));
+}
+
+function PreviewEnvCard({ env, retention, onChanged, readOnly, publicAccess }) {
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -121,24 +159,14 @@ function PreviewEnvCard({ env, adminUser, retention, onChanged, readOnly, public
             <dd>{keep}</dd>
           </>
         ) : null}
-        <dt>管理员账号</dt>
-        <dd>
-          {env.adminPassword ? (
-            <>
-              <code>{adminUser}</code> / <code>{env.adminPassword}</code>
-              <button
-                type="button"
-                className="preview-env-link"
-                aria-label="复制管理员密码"
-                onClick={() => navigator.clipboard?.writeText(env.adminPassword)}
-              >
-                复制
-              </button>
-            </>
-          ) : (
-            <span className="muted">仅项目成员可见</span>
-          )}
-        </dd>
+        {live && env.access ? (
+          <>
+            <dt>访问说明</dt>
+            <dd>
+              <PreviewEnvAccess access={env.access} />
+            </dd>
+          </>
+        ) : null}
       </dl>
       {env.credentialStale && live ? <p className="preview-envs-notice">凭据已变更，重新部署后生效</p> : null}
       {env.lastError ? <p className="preview-env-error">{env.lastError}</p> : null}
@@ -148,7 +176,7 @@ function PreviewEnvCard({ env, adminUser, retention, onChanged, readOnly, public
         </p>
       ) : null}
       <div className="preview-env-actions">
-        {env.status === "ready" && env.adminPassword ? (
+        {env.status === "ready" && env.canOpen ? (
           <button type="button" className="preview-env-primary" disabled={working} onClick={open}>
             打开
           </button>
@@ -198,10 +226,33 @@ export function previewCredentialLabel(choice) {
   return choice.disabled ? `${choice.name}（已停用）` : choice.name;
 }
 
+// The picker's value for the conversation's choice: "" (each repository's
+// default), "none" or a credential id.
+const NONE = "none";
+export function previewCredentialValue(mode, choice) {
+  if (mode === "none") return NONE;
+  if (mode === "credential" && choice?.id) return choice.id;
+  return "";
+}
+
+// previewDefaultCredentialText lists the repository defaults, e.g.
+// "shop-web：demo-login"; empty when no repository has one.
+export function previewDefaultCredentialText(repositoryCredentials = []) {
+  return repositoryCredentials.map((r) => `${r.repositoryName || r.repositoryId}：${previewCredentialLabel(r.credential)}`).join("，");
+}
+
+// previewModeLabel is the read-only text for the conversation's choice.
+export function previewModeLabel(mode, choice, repositoryCredentials) {
+  if (mode === "none") return "不注入凭据";
+  if (mode === "credential") return previewCredentialLabel(choice);
+  const defaults = previewDefaultCredentialText(repositoryCredentials);
+  return defaults ? `仓库默认（${defaults}）` : "仓库默认（未设置）";
+}
+
 // PreviewCredentialPicker chooses the one project credential the
 // conversation's previews inject. Only the conversation's creator may change
 // it; Main Bot uses it but cannot change it.
-function PreviewCredentialPicker({ sessionId, projectId, choice, canSelect, egressOff, onChanged }) {
+function PreviewCredentialPicker({ sessionId, projectId, mode, choice, repositoryCredentials, canSelect, egressOff, onChanged }) {
   const [options, setOptions] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -216,7 +267,7 @@ function PreviewCredentialPicker({ sessionId, projectId, choice, canSelect, egre
     };
   }, [canSelect, projectId]);
   if (!canSelect) {
-    return choice ? <span className="preview-env-credential muted">凭据：{previewCredentialLabel(choice)}</span> : null;
+    return mode ? <span className="preview-env-credential muted">凭据：{previewModeLabel(mode, choice, repositoryCredentials)}</span> : null;
   }
   const save = async (credentialId) => {
     setSaving(true);
@@ -230,15 +281,18 @@ function PreviewCredentialPicker({ sessionId, projectId, choice, canSelect, egre
       setSaving(false);
     }
   };
-  const current = choice?.id || "";
+  const current = previewCredentialValue(mode, choice);
+  const explicit = current && current !== NONE;
   const known = (options || []).some((c) => c.id === current);
+  const defaults = previewDefaultCredentialText(repositoryCredentials);
   return (
     <div className="preview-env-credential">
       <label>
         <span>凭据</span>
         <select aria-label="演示环境凭据" value={current} disabled={saving || !options} onChange={(e) => save(e.target.value)}>
-          <option value="">不注入凭据</option>
-          {current && !known ? <option value={current}>{previewCredentialLabel(choice)}</option> : null}
+          <option value="">{defaults ? `仓库默认（${defaults}）` : "仓库默认（未设置）"}</option>
+          <option value={NONE}>不注入凭据</option>
+          {explicit && !known ? <option value={current}>{previewCredentialLabel(choice)}</option> : null}
           {(options || []).map((c) => (
             <option key={c.id} value={c.id} disabled={c.disabled}>
               {c.name}（{c.variables?.length || 0} 个变量{c.disabled ? "，已停用" : ""}）
@@ -253,7 +307,7 @@ function PreviewCredentialPicker({ sessionId, projectId, choice, canSelect, egre
       ) : null}
       <p className="preview-envs-notice">
         只选择给演示环境准备的测试凭据：变量会进入演示环境的容器，分支里的代码能读到它们。
-        {current && egressOff ? " 演示主机关闭了出站，容器无法访问外部服务。" : ""}
+        {(explicit || (!current && defaults)) && egressOff ? " 演示主机关闭了出站，容器无法访问外部服务。" : ""}
       </p>
       {error ? (
         <p className="preview-env-error" role="alert">
@@ -355,7 +409,9 @@ export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceR
         <PreviewCredentialPicker
           sessionId={sessionId}
           projectId={projectId}
+          mode={list.previewCredentialMode || ""}
           choice={list.previewCredential || null}
+          repositoryCredentials={list.repositoryCredentials || []}
           canSelect={!!list.canSelectCredential}
           egressOff={!list.egress}
           onChanged={load}
@@ -422,7 +478,7 @@ export default function PreviewEnvsPanel({ sessionId, projectId = "", workspaceR
       ) : (
         <div className="preview-env-list">
           {items.map((env) => (
-            <PreviewEnvCard key={env.id} env={env} adminUser={list.adminUser || "preview"} retention={list.retention?.[env.id]} onChanged={load} readOnly={readOnly} publicAccess={!!list.public} />
+            <PreviewEnvCard key={env.id} env={env} retention={list.retention?.[env.id]} onChanged={load} readOnly={readOnly} publicAccess={!!list.public} />
           ))}
         </div>
       )}

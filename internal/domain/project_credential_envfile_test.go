@@ -48,9 +48,14 @@ func TestEnvFileCredentialInput(t *testing.T) {
 	if err := many.Validate(); err != nil {
 		t.Fatalf("40 variables refused: %v", err)
 	}
-	bad, _ := ProjectCredentialInput{Name: "bad", Kind: ProjectCredentialEnvFile, Dotenv: "PREVIEW_ADMIN_PASSWORD=x"}.WithDotenv()
+	bad, _ := ProjectCredentialInput{Name: "bad", Kind: ProjectCredentialEnvFile, Dotenv: "LF_PREVIEW_ID=x"}.WithDotenv()
 	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "演示环境保留") {
 		t.Fatalf("platform variable err = %v", err)
+	}
+	// The platform no longer sets an admin password: projects may use the name.
+	own, _ := ProjectCredentialInput{Name: "own", Kind: ProjectCredentialEnvFile, Dotenv: "PREVIEW_ADMIN_PASSWORD=x"}.WithDotenv()
+	if err := own.Validate(); err != nil {
+		t.Fatalf("PREVIEW_ADMIN_PASSWORD refused: %v", err)
 	}
 	if _, err := (ProjectCredentialInput{Name: "t", Kind: ProjectCredentialToken, Dotenv: "A=1"}).WithDotenv(); err == nil {
 		t.Fatal("dotenv accepted for a token credential")

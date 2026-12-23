@@ -88,7 +88,7 @@ func TestComposePreviewRunnerVersionAndPublicTask(t *testing.T) {
 	if (Runner{RunnerVersion: RunnerVersionComposePreview}).ComposePreviewUnsupportedReason() != "" {
 		t.Fatal("supported runner got an upgrade hint")
 	}
-	task := RunnerTask{Action: RunnerTaskActionPreviewDeploy, Preview: &RunnerPreviewSpec{EnvID: "pe-1", Env: map[string]string{"PREVIEW_ADMIN_PASSWORD": "x"}}}
+	task := RunnerTask{Action: RunnerTaskActionPreviewDeploy, Preview: &RunnerPreviewSpec{EnvID: "pe-1", Env: map[string]string{"LF_PREVIEW_ID": "pe-1"}}}
 	public := PublicRunnerTask(task)
 	if public.Preview.Env != nil || task.Preview.Env == nil || public.Preview.EnvID != "pe-1" {
 		t.Fatalf("public preview spec = %+v", public.Preview)

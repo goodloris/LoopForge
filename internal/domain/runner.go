@@ -877,7 +877,7 @@ func PublicRunnerTask(task RunnerTask) RunnerTask {
 		task.PreviewArchive = &copySpec
 	}
 	if task.Preview != nil {
-		// Env carries injected secrets such as PREVIEW_ADMIN_PASSWORD.
+		// Env is platform-set (LF_PREVIEW_ID); kept off public task views.
 		copySpec := *task.Preview
 		copySpec.Env = nil
 		task.Preview = &copySpec

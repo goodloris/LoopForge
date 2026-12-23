@@ -115,8 +115,8 @@ func TestPreviewCredentialSelectionAndClaim(t *testing.T) {
 	conv, _ := st.AssistantSession(member.ID, "pc-conv")
 	for user, want := range map[string]int{"pc-viewer": http.StatusForbidden, "pc-owner": 0, "pc-member": 0} {
 		c, rec := workbenchContext(users[user], http.MethodPost, "/", bytes.NewBuffer(nil))
-		id, status, problem := h.conversationPreviewCredential(c, conv, users[user].ID)
-		if status != want || (want == 0) != (id == cred.ID && problem == "") {
+		id, defaults, status, problem := h.conversationPreviewCredential(c, conv, users[user].ID)
+		if status != want || defaults || (want == 0) != (id == cred.ID && problem == "") {
 			t.Fatalf("%s deploy check = %q %d %q (%s)", user, id, status, problem, rec.Body.String())
 		}
 	}

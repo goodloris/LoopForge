@@ -89,6 +89,17 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* Access notes are the project's own text; masked values sit inline with their copy button. */
+.preview-env-notes {
+  white-space: pre-wrap;
+}
+.preview-env-secret {
+  letter-spacing: 1px;
+}
+.preview-env-notes .preview-env-link,
+.preview-env-variable .preview-env-link {
+  margin-left: 4px;
+}
 .preview-env-card .preview-env-error {
   margin: 0;
 }

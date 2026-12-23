@@ -35,9 +35,11 @@ func PreviewEnvID(issueID, repositoryID string) string {
 	return "pe-" + hex.EncodeToString(sum[:])[:10]
 }
 
+// PreviewCredentialNone is a conversation's explicit choice to inject no
+// credential into its demo environments, not even the repository default.
+const PreviewCredentialNone = "none"
+
 // PreviewEnvironment is the control-plane record of one compose preview.
-// ponytail: AdminPassword is stored in plain text; acceptable only for
-// sandbox previews until credentials are stored encrypted.
 type PreviewEnvironment struct {
 	ID        string `json:"id"` // PreviewEnvID
 	ProjectID string `json:"projectId"`
@@ -52,7 +54,6 @@ type PreviewEnvironment struct {
 	SHA            string `json:"sha,omitempty"`
 	Status         string `json:"status"`
 	URL            string `json:"url,omitempty"`
-	AdminPassword  string `json:"adminPassword,omitempty"`
 	LastError      string `json:"lastError,omitempty"`
 	// CredentialID is the project credential the last deploy injected
 	// (empty: none); DeployedBy is the user who started that deploy. Both
@@ -63,6 +64,12 @@ type PreviewEnvironment struct {
 	Credential      *PreviewCredentialRef `json:"credential,omitempty"`
 	DeployedByName  string                `json:"deployedByName,omitempty"`
 	CredentialStale bool                  `json:"credentialStale,omitempty"`
+	// Access is what the injected credential lets project readers see: its
+	// access notes and member-visible variables, with current values. Nil
+	// for other callers and when nothing is visible. CanOpen says the caller
+	// may open the environment (it is ready and they read its project).
+	Access  *PreviewAccess `json:"access,omitempty"`
+	CanOpen bool           `json:"canOpen"`
 	// ClaimNonce identifies the last deploy or teardown claim. Every claim
 	// writes a new one, so it tells whether the row changed since it was read.
 	ClaimNonce  string    `json:"-"`
@@ -83,13 +90,32 @@ type PreviewCredentialRef struct {
 	Deleted   bool     `json:"deleted,omitempty"`
 }
 
+// PreviewAccess is the access block of a demo environment card. Notes is
+// the credential's access notes split into text and variable references
+// (Value filled); Variables lists every member-visible variable.
+type PreviewAccess struct {
+	Notes     []PreviewAccessSegment  `json:"notes,omitempty"`
+	Variables []PreviewAccessVariable `json:"variables"`
+}
+
+type PreviewAccessSegment struct {
+	Text     string `json:"text,omitempty"`
+	Variable string `json:"variable,omitempty"`
+	Value    string `json:"value,omitempty"`
+}
+
+type PreviewAccessVariable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // RunnerPreviewSpec is the payload of preview_deploy / preview_teardown.
 // Teardown only needs EnvID.
 type RunnerPreviewSpec struct {
 	EnvID       string            `json:"envId"`
 	ComposeFile string            `json:"composeFile,omitempty"` // relative to the repository root; default PreviewDefaultComposeFile
 	Host        string            `json:"host,omitempty"`        // URL host without port, used for the Caddy route
-	Env         map[string]string `json:"env,omitempty"`         // compose interpolation variables (LF_PREVIEW_ID, PREVIEW_ADMIN_PASSWORD)
+	Env         map[string]string `json:"env,omitempty"`         // compose interpolation variables set by the platform (LF_PREVIEW_ID)
 	Ref         string            `json:"ref,omitempty"`         // branch
 	SHA         string            `json:"sha,omitempty"`
 	// AllowEgress is the platform egress switch stamped by the control

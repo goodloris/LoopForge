@@ -47,7 +47,26 @@ function previewEnvUpdatedByHTML(env,runId){
 function previewEnvFieldHTML(label,value,cls=''){
   return `<div class="preview-env-field${cls?` ${cls}`:''}"><span class="preview-env-label">${escapeHTML(label)}</span><div class="preview-env-value">${value}</div></div>`;
 }
-function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false,opts={}){
+// The project's access notes and member-visible variables of the injected
+// credential (env.access, project readers only). Values are masked; the copy
+// button carries the value. Empty when the credential shows nothing.
+const PREVIEW_ENV_MASK='••••••••';
+function previewEnvSecretHTML(name,value){
+  return `<span class="preview-env-secret" title="${escapeHTML(name)}">${PREVIEW_ENV_MASK}</span><button type="button" class="button ghost small" data-preview-env-copy="${escapeHTML(value)}" aria-label="${escapeHTML(previewEnvT(`复制 ${name}`,`Copy ${name}`))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`;
+}
+function previewEnvAccessHTML(env){
+  const access=env.access;
+  if(!access)return '';
+  const name=env.credential?.name?previewEnvT(`（凭据 ${env.credential.name}）`,` (credential ${env.credential.name})`):'';
+  const notes=(access.notes||[]).map(seg=>seg.variable?previewEnvSecretHTML(seg.variable,seg.value||''):escapeHTML(seg.text||'')).join('');
+  const body=notes
+    ?`<div class="preview-env-notes">${notes}</div>`
+    :(access.variables||[]).map(v=>`<div class="preview-env-variable"><code>${escapeHTML(v.name)}</code>${previewEnvSecretHTML(v.name,v.value)}</div>`).join('');
+  if(!body)return '';
+  const stale=env.credentialStale?`<p class="preview-env-note muted">${escapeHTML(previewEnvT('凭据在部署后已修改，重新部署后生效','The credential changed after this deploy; redeploy to apply it'))}</p>`:'';
+  return previewEnvFieldHTML(previewEnvT('访问说明','Access')+name,body+stale,'preview-env-field-access');
+}
+function previewEnvCardHTML(env,runId='',publicAccess=false,opts={}){
   const id=escapeHTML(env.id);
   const sha=env.sha?`<code title="${escapeHTML(env.sha)}">${escapeHTML(env.sha.slice(0,8))}</code>`:'';
   const branch=env.branch?`<span title="${escapeHTML(env.branch)}">${escapeHTML(env.branch)}</span>`:'';
@@ -57,16 +76,13 @@ function previewEnvCardHTML(env,adminUser,runId='',publicAccess=false,opts={}){
   const url=!env.url||!live?'—':direct
     ?`<a class="preview-env-url" href="${escapeHTML(env.url)}/" target="_blank" rel="noopener noreferrer" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</a><button type="button" class="button ghost small" data-preview-env-copy-url="${escapeHTML(env.url)}/" aria-label="${escapeHTML(previewEnvT('复制演示环境链接','Copy demo environment link'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
     :`<code class="preview-env-url" title="${escapeHTML(env.url)}">${escapeHTML(env.url)}</code>`;
-  const password=env.adminPassword
-    ?`<code class="preview-env-secret" title="${escapeHTML(adminUser)} / ${escapeHTML(env.adminPassword)}">${escapeHTML(adminUser)} / <span data-preview-env-secret>${escapeHTML(env.adminPassword)}</span></code><button type="button" class="button ghost small" data-preview-env-copy="${escapeHTML(env.adminPassword)}" aria-label="${escapeHTML(previewEnvT('复制管理员密码','Copy admin password'))}">${escapeHTML(previewEnvT('复制','Copy'))}</button>`
-    :`<span class="muted">${escapeHTML(previewEnvT('仅项目成员可见','Visible to project members'))}</span>`;
   const actions=[
-    env.status==='ready'&&env.adminPassword?`<button type="button" class="button primary small" data-preview-env-open="${id}">${escapeHTML(previewEnvT('打开演示环境','Open demo environment'))}</button>`:'',
+    env.status==='ready'&&env.canOpen?`<button type="button" class="button primary small" data-preview-env-open="${id}">${escapeHTML(previewEnvT('打开演示环境','Open demo environment'))}</button>`:'',
     opts.canDestroy!==false&&previewEnvDestroyLabel(env)?`<button type="button" class="button danger-outline small" data-preview-env-destroy="${id}">${escapeHTML(previewEnvDestroyLabel(env))}</button>`:''
   ].join('');
   const error=env.lastError?`<p class="preview-env-error">${escapeHTML(env.lastError)}</p>`:'';
   const head=`<header><div class="preview-env-title"><b>${escapeHTML(previewEnvRepoName(env))}</b>${previewEnvBadgeHTML(env.status)}${ref}</div>${actions?`<div class="preview-env-actions">${actions}</div>`:''}</header>`;
-  const access=`<div class="preview-env-access">${previewEnvFieldHTML('URL',url)}${previewEnvFieldHTML(previewEnvT('管理员账号','Admin account'),password)}</div>`;
+  const access=`<div class="preview-env-access">${previewEnvFieldHTML('URL',url)}${live?previewEnvAccessHTML(env):''}</div>`;
   const meta=opts.facts?`<div class="preview-env-meta">${opts.facts}</div>`:'';
   return `<article class="preview-env-card" data-preview-env="${id}">${head}${access}${meta}${previewEnvUpdatedByHTML(env,runId)}${error}</article>`;
 }
@@ -80,7 +96,7 @@ function previewEnvCardsHTML(list,runId=''){
     const hint=list.enabled===false&&list.reason?list.reason:previewEnvT('「部署演示环境」步骤完成后，每个含 compose 文件的仓库会在这里出现一个环境。','After the demo environment deploy step, each repository with a compose file gets an environment here.');
     return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('还没有演示环境','No demo environments yet'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
   }
-  return `<div class="preview-env-list">${items.map(env=>previewEnvCardHTML(env,list.adminUser||'preview',runId,!!list.public)).join('')}</div>`;
+  return `<div class="preview-env-list">${items.map(env=>previewEnvCardHTML(env,runId,!!list.public)).join('')}</div>`;
 }
 async function fetchPreviewEnvs(scope,id){
   try{return await api(`/api/${scope}/${encodeURIComponent(id)}/preview-envs`,{silent:true})}
@@ -116,7 +132,7 @@ async function destroyPreviewEnv(envId,reload){
 function bindPreviewEnvCards(host,reload){
   if(!host)return;
   host.querySelectorAll('[data-preview-env-open]').forEach(b=>b.onclick=()=>openPreviewEnv(b.dataset.previewEnvOpen,b));
-  host.querySelectorAll('[data-preview-env-copy]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopy,previewEnvT('管理员密码已复制','Admin password copied')));
+  host.querySelectorAll('[data-preview-env-copy]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopy,previewEnvT('已复制','Copied')));
   host.querySelectorAll('[data-preview-env-copy-url]').forEach(b=>b.onclick=()=>copyText(b.dataset.previewEnvCopyUrl,previewEnvT('演示环境链接已复制','Demo environment link copied')));
   host.querySelectorAll('[data-preview-env-destroy]').forEach(b=>b.onclick=()=>destroyPreviewEnv(b.dataset.previewEnvDestroy,reload));
   host.querySelectorAll('[data-preview-env-refresh]').forEach(b=>b.onclick=()=>reload?.());
@@ -188,7 +204,7 @@ function previewEnvOverviewHTML(list,rule=''){
     const hint=rule?previewEnvT('没有符合这条回收规则的环境。','No environment matches this removal rule.'):(list.enabled===false&&list.reason?list.reason:previewEnvT('LOOP 或对话部署预览后，环境会出现在这里。','Environments appear here once a LOOP or a conversation deploys a preview.'));
     return `<div class="workspace-unavailable"><span>◇</span><b>${escapeHTML(previewEnvT('没有运行中的演示环境','No live demo environments'))}</b><p>${escapeHTML(hint)}</p><button class="button ghost small" data-preview-env-refresh>${escapeHTML(previewEnvT('刷新','Refresh'))}</button></div>`;
   }
-  return `<div class="preview-env-list">${items.map(item=>previewEnvCardHTML(item,list.adminUser||'preview','',!!list.public,{facts:previewEnvOverviewFactsHTML(item),canDestroy:item.canDestroy})).join('')}</div>`;
+  return `<div class="preview-env-list">${items.map(item=>previewEnvCardHTML(item,'',!!list.public,{facts:previewEnvOverviewFactsHTML(item),canDestroy:item.canDestroy})).join('')}</div>`;
 }
 async function fetchPreviewEnvOverview(){
   try{return await api('/api/preview-envs',{silent:true})}

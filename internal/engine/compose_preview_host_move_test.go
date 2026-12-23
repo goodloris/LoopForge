@@ -35,7 +35,7 @@ func TestComposePreviewRedeployAfterHostChangeTearsDownOldHost(t *testing.T) {
 		return domain.RunnerTaskSuccess, string(raw), ""
 	})
 	envID := domain.PreviewEnvID("issue-1", "repo-a")
-	if err := repo.SeedPreviewEnvironment(e.repo, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", IssueID: "issue-1", RepositoryID: "repo-a", RunnerID: oldHost.ID, LastRunID: "run-old", Status: domain.PreviewEnvReady, AdminPassword: "pw"}, ""); err != nil {
+	if err := repo.SeedPreviewEnvironment(e.repo, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", IssueID: "issue-1", RepositoryID: "repo-a", RunnerID: oldHost.ID, LastRunID: "run-old", Status: domain.PreviewEnvReady}, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := previewTestRun(bare, "with", "without")
@@ -63,7 +63,7 @@ func TestComposePreviewRedeployAfterHostChangeTearsDownOldHost(t *testing.T) {
 		tasks[1].Action != domain.RunnerTaskActionPreviewDeploy || tasks[1].RunnerID != newHost.ID {
 		t.Fatalf("tasks = %+v", tasks)
 	}
-	if env, _ := e.repo.PreviewEnvironment(envID); env.RunnerID != newHost.ID || env.Status != domain.PreviewEnvReady || env.AdminPassword != "pw" {
+	if env, _ := e.repo.PreviewEnvironment(envID); env.RunnerID != newHost.ID || env.Status != domain.PreviewEnvReady {
 		t.Fatalf("moved env = %+v", env)
 	}
 
@@ -157,11 +157,13 @@ func TestConversationPreviewMovesFromOldHostInBackground(t *testing.T) {
 	root := cloneAt(t, bare, "with")
 	req := ConversationPreviewRequest{ConversationID: "conv-move", ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
 		Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
-		Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) { return gitwork.Checkouts(ctx, root), nil }}
+		Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) {
+			return gitwork.Checkouts(ctx, root), nil
+		}}
 	envID := domain.PreviewEnvID("conv-move", "repo-a")
 	seed := func() {
 		t.Helper()
-		if err := repo.SeedPreviewEnvironment(st, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", ConversationID: "conv-move", RepositoryID: "repo-a", RunnerID: oldHost.ID, LastRunID: run.ID, Status: domain.PreviewEnvReady, AdminPassword: "pw"}, ""); err != nil {
+		if err := repo.SeedPreviewEnvironment(st, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", ConversationID: "conv-move", RepositoryID: "repo-a", RunnerID: oldHost.ID, LastRunID: run.ID, Status: domain.PreviewEnvReady}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,16 +204,15 @@ func TestConversationPreviewMovesFromOldHostInBackground(t *testing.T) {
 		}
 	}
 	tasks := fake.dispatched()
-	if ready.RunnerID != cfg.RunnerID || ready.SHA != withSHA || ready.AdminPassword != "pw" || len(tasks) != 2 ||
+	if ready.RunnerID != cfg.RunnerID || ready.SHA != withSHA || len(tasks) != 2 ||
 		tasks[0].Action != domain.RunnerTaskActionPreviewTeardown || tasks[0].RunnerID != oldHost.ID ||
 		tasks[1].Action != domain.RunnerTaskActionPreviewDeploy || tasks[1].RunnerID != cfg.RunnerID {
 		t.Fatalf("moved env = %+v tasks = %+v", ready, tasks)
 	}
 }
 
-// A failed move writes last_error with the admin password masked, as a
-// failed deploy does.
-func TestConversationPreviewMoveFailureRedactsPassword(t *testing.T) {
+// A failed move writes last_error and keeps the record on the old host.
+func TestConversationPreviewMoveFailureRecorded(t *testing.T) {
 	e, st := cvEEngine(t)
 	cfg := previewTestConfig()
 	e.SetComposePreview(cfg)
@@ -220,9 +221,8 @@ func TestConversationPreviewMoveFailureRedactsPassword(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const password = "s3cret-admin-pw"
 	startFakePreviewRunner(t, e, func(domain.RunnerTask) (string, string, string) {
-		return domain.RunnerTaskFailed, "", "docker compose down: PREVIEW_ADMIN_PASSWORD=" + password
+		return domain.RunnerTaskFailed, "", "docker compose down: boom"
 	})
 	bare, _, _ := previewTestRepo(t)
 	run := domain.Run{ID: "ws-redact", Kind: domain.RunKindWorkspace, Status: "waiting", Nodes: map[string]*domain.NodeRun{},
@@ -232,17 +232,19 @@ func TestConversationPreviewMoveFailureRedactsPassword(t *testing.T) {
 	}
 	root := cloneAt(t, bare, "with")
 	envID := domain.PreviewEnvID("conv-redact", "repo-a")
-	if err := repo.SeedPreviewEnvironment(st, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", ConversationID: "conv-redact", RepositoryID: "repo-a", RunnerID: "old-host", LastRunID: run.ID, Status: domain.PreviewEnvReady, AdminPassword: password}, ""); err != nil {
+	if err := repo.SeedPreviewEnvironment(st, domain.PreviewEnvironment{ID: envID, ProjectID: "proj", ConversationID: "conv-redact", RepositoryID: "repo-a", RunnerID: "old-host", LastRunID: run.ID, Status: domain.PreviewEnvReady}, ""); err != nil {
 		t.Fatal(err)
 	}
 	req := ConversationPreviewRequest{ConversationID: "conv-redact", ProjectID: "proj", WorkspaceRunID: run.ID, RequesterID: 1,
 		Repositories: []domain.RepositoryContext{{RepositoryID: "repo-a", Name: "repo-a", CloneURL: bare, BaseBranch: "main", DefaultBranch: "main"}},
-		Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) { return gitwork.Checkouts(ctx, root), nil }}
+		Checkouts: func(ctx context.Context, _ domain.Run) ([]gitwork.Checkout, error) {
+			return gitwork.Checkouts(ctx, root), nil
+		}}
 	if _, err := e.StartConversationPreview(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
 	failed := waitPreviewStatus(t, e, envID, domain.PreviewEnvFailed)
-	if failed.RunnerID != "old-host" || !strings.Contains(failed.LastError, "尚未清理") || !strings.Contains(failed.LastError, "PREVIEW_ADMIN_PASSWORD=***") || strings.Contains(failed.LastError, password) {
+	if failed.RunnerID != "old-host" || !strings.Contains(failed.LastError, "尚未清理") || !strings.Contains(failed.LastError, "boom") {
 		t.Fatalf("failed env = %+v", failed)
 	}
 }

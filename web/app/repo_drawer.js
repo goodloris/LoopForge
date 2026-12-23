@@ -109,6 +109,31 @@ function repoBranchNamingPayload(form){
   const prefix=fields.workBranchPrefix.value;
   return {mode:'prefix',prefix:prefix==='custom'?fields.workBranchCustomPrefix.value.trim():prefix};
 }
+// The repository's default demo environment credential: enabled project
+// credentials the user may use. Without credential access the select stays
+// disabled and the stored choice is kept.
+let repoPreviewCredentialRequest=0;
+async function fillRepoPreviewCredential(f,projectId,current){
+  const select=f.elements.previewCredentialId;
+  if(!select)return;
+  const request=++repoPreviewCredentialRequest;
+  const none=`<option value="">${escapeHTML(lfT('不注入','None'))}</option>`;
+  select.disabled=true;
+  select.innerHTML=none+(current?`<option value="${escapeHTML(current)}">${escapeHTML(lfT('正在读取…','Loading…'))}</option>`:'');
+  select.value=current;
+  let items=null;
+  try{items=(await api(projectCredentialsPath(projectId),{silent:true}))?.credentials||[]}catch{items=null}
+  if(request!==repoPreviewCredentialRequest)return;
+  if(!items){
+    select.innerHTML=none+(current?`<option value="${escapeHTML(current)}">${escapeHTML(lfT('已设置（无权查看项目凭据）','Set (no access to project credentials)'))}</option>`:'');
+    select.value=current;
+    return;
+  }
+  select.innerHTML=none+items.map(c=>`<option value="${escapeHTML(c.id)}" ${c.disabled?'disabled':''} data-i18n-skip>${escapeHTML(c.name)}${c.disabled?escapeHTML(lfT('（已停用）',' (disabled)')):''}</option>`).join('');
+  if(current&&!items.some(c=>c.id===current))select.insertAdjacentHTML('beforeend',`<option value="${escapeHTML(current)}" disabled>${escapeHTML(lfT('凭据已删除','Credential deleted'))}</option>`);
+  select.value=current;
+  select.disabled=false;
+}
 function openRepoDrawer(repoId=''){
   const projectId=state.projectAdminDetailId;
   const project=(state.data.projects||[]).find(p=>p.id===projectId);
@@ -132,6 +157,7 @@ function openRepoDrawer(repoId=''){
   sandbox.innerHTML=`<option value="">${lfT('跟随 LOOP 的设置','Use the LOOP setting')}</option>`+available.map(profile=>`<option value="${escapeHTML(profile.id)}" data-i18n-skip>${escapeHTML(typeof sopSandboxLabel==='function'?sopSandboxLabel(profile):(profile.name||profile.id))}</option>`).join('');
   if(preferred&&!available.some(profile=>profile.id===preferred))sandbox.insertAdjacentHTML('beforeend',`<option value="${escapeHTML(preferred)}">${escapeHTML(lfT(`已不可用 · ${preferred}`,`Unavailable · ${preferred}`))}</option>`);
   sandbox.value=preferred;
+  fillRepoPreviewCredential(f,projectId,repo?.previewCredentialId||'');
   fillRepoBranchNaming(f,repo?.workBranchNaming);
   f.elements.localPath.value=repo?.localPath||'';
   $('#repoDrawerAdvanced').open=!!repo?.localPath;
@@ -165,6 +191,10 @@ function repoDrawerPayload(f,info){
   const preferred=f.elements.preferredSandboxId?.value;
   if(preferred!=null&&preferred!==(existing.preferredSandboxId||''))payload.preferredSandboxId=preferred;
   else delete payload.preferredSandboxId;
+  // Sent only when changed and the list loaded; otherwise the server keeps it.
+  const credential=f.elements.previewCredentialId;
+  if(credential&&!credential.disabled&&credential.value!==(existing.previewCredentialId||''))payload.previewCredentialId=credential.value;
+  else delete payload.previewCredentialId;
   payload.workBranchNaming=repoBranchNamingPayload(f);
   if(['ssh','http','https'].includes(info.provider)){payload.gongfengProjectId='';payload.webUrl=f.elements.webUrl.value.trim()}
   delete payload.gitToken;if(!payload.id)delete payload.id;

@@ -10,8 +10,8 @@ import (
 	"agentflow/internal/domain"
 )
 
-func previewClaimEnv(run, password string) domain.PreviewEnvironment {
-	return domain.PreviewEnvironment{ID: "pe-c", ProjectID: "p", IssueID: "i", RepositoryID: "r", RunnerID: "rn", LastRunID: run, URL: "http://u", AdminPassword: password}
+func previewClaimEnv(run, credential string) domain.PreviewEnvironment {
+	return domain.PreviewEnvironment{ID: "pe-c", ProjectID: "p", IssueID: "i", RepositoryID: "r", RunnerID: "rn", LastRunID: run, URL: "http://u", CredentialID: credential}
 }
 
 // agePreviewEnvironment moves an environment's claim into the past, as after a restart.
@@ -29,7 +29,7 @@ func TestPreviewEnvironmentsQueries(t *testing.T) {
 	}
 	defer s.Close()
 	for _, env := range []domain.PreviewEnvironment{
-		{ID: "pe-1", IssueID: "i", LastRunID: "run-1", Status: domain.PreviewEnvReady, AdminPassword: "pw"},
+		{ID: "pe-1", IssueID: "i", LastRunID: "run-1", Status: domain.PreviewEnvReady, CredentialID: "cred"},
 		{ID: "pe-2", IssueID: "i", LastRunID: "run-2", Status: domain.PreviewEnvDeploying},
 		{ID: "pe-3", IssueID: "j", LastRunID: "run-1", Status: domain.PreviewEnvDestroyed},
 	} {
@@ -37,7 +37,7 @@ func TestPreviewEnvironmentsQueries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, ok := s.PreviewEnvironment("pe-1"); !ok || got.AdminPassword != "pw" || got.CreatedAt.IsZero() {
+	if got, ok := s.PreviewEnvironment("pe-1"); !ok || got.CredentialID != "cred" || got.CreatedAt.IsZero() {
 		t.Fatalf("get = %+v %v", got, ok)
 	}
 	if n := len(s.PreviewEnvironmentsByIssue("i")); n != 2 {
@@ -61,7 +61,7 @@ func TestPreviewEnvironmentDeployClaims(t *testing.T) {
 	defer s.Close()
 	stale := time.Now().Add(-40 * time.Minute)
 
-	// Concurrent first deploys of different runs: exactly one inserts, one password survives.
+	// Concurrent first deploys of different runs: exactly one inserts.
 	var wg sync.WaitGroup
 	results := make([]bool, 8)
 	errs := make([]error, 8)
@@ -69,7 +69,7 @@ func TestPreviewEnvironmentDeployClaims(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, results[i], errs[i] = s.ClaimPreviewEnvironmentDeploy(previewClaimEnv(fmt.Sprintf("run-%d", i), fmt.Sprintf("pw-%d", i)), fmt.Sprintf("n-%d", i), stale)
+			_, results[i], errs[i] = s.ClaimPreviewEnvironmentDeploy(previewClaimEnv(fmt.Sprintf("run-%d", i), fmt.Sprintf("cred-%d", i)), fmt.Sprintf("n-%d", i), stale)
 		}(i)
 	}
 	wg.Wait()
@@ -84,7 +84,7 @@ func TestPreviewEnvironmentDeployClaims(t *testing.T) {
 	}
 	first, _ := s.PreviewEnvironment("pe-c")
 	suffix := strings.TrimPrefix(first.LastRunID, "run-")
-	if winners != 1 || first.Status != domain.PreviewEnvDeploying || first.AdminPassword != "pw-"+suffix {
+	if winners != 1 || first.Status != domain.PreviewEnvDeploying || first.CredentialID != "cred-"+suffix {
 		t.Fatalf("winners=%d env=%+v", winners, first)
 	}
 	firstNonce := "n-" + suffix
@@ -99,18 +99,18 @@ func TestPreviewEnvironmentDeployClaims(t *testing.T) {
 
 	// R3: a new attempt of the same run (worker restarted) takes over its own
 	// fresh claim at once; the old attempt's late outcome is rejected.
-	retry, ok, err := s.ClaimPreviewEnvironmentDeploy(previewClaimEnv(first.LastRunID, "new-pw"), "n-retry", stale)
-	if err != nil || !ok || retry.AdminPassword != first.AdminPassword {
+	retry, ok, err := s.ClaimPreviewEnvironmentDeploy(previewClaimEnv(first.LastRunID, "cred-retry"), "n-retry", stale)
+	if err != nil || !ok || retry.CredentialID != "cred-retry" {
 		t.Fatalf("same-run takeover = %+v %v %v", retry, ok, err)
 	}
 	if ok, _ := s.FinishPreviewEnvironmentDeploy("pe-c", firstNonce, domain.PreviewEnvFailed, "", "late"); ok {
 		t.Fatal("the superseded attempt's late outcome was written")
 	}
 
-	// Another run takes over only after the stale window, keeping the password.
+	// Another run takes over only after the stale window, with its own credential.
 	agePreviewEnvironment(t, s, "pe-c", time.Hour)
-	again, ok, err := s.ClaimPreviewEnvironmentDeploy(previewClaimEnv("run-y", "new-pw"), "n-y", stale)
-	if err != nil || !ok || again.LastRunID != "run-y" || again.AdminPassword != first.AdminPassword {
+	again, ok, err := s.ClaimPreviewEnvironmentDeploy(previewClaimEnv("run-y", "cred-y"), "n-y", stale)
+	if err != nil || !ok || again.LastRunID != "run-y" || again.CredentialID != "cred-y" {
 		t.Fatalf("stale reclaim = %+v %v %v", again, ok, err)
 	}
 	if ok, _ := s.FinishPreviewEnvironmentDeploy("pe-c", "n-retry", domain.PreviewEnvFailed, "", "late"); ok {
@@ -198,12 +198,12 @@ func TestRunnerTaskKeepsPreviewSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	spec := &domain.RunnerPreviewSpec{EnvID: "pe-1", SHA: "abc", Env: map[string]string{"PREVIEW_ADMIN_PASSWORD": "pw"}}
+	spec := &domain.RunnerPreviewSpec{EnvID: "pe-1", SHA: "abc", Env: map[string]string{"LF_PREVIEW_ID": "pe-1"}}
 	if err := s.PutRunnerTask(domain.RunnerTask{ID: "t", RunnerID: "r", Provider: "terminal", Action: domain.RunnerTaskActionPreviewDeploy, Preview: spec}); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := s.RunnerTask("t")
-	if !ok || got.Preview == nil || got.Preview.EnvID != "pe-1" || got.Preview.Env["PREVIEW_ADMIN_PASSWORD"] != "pw" {
+	if !ok || got.Preview == nil || got.Preview.EnvID != "pe-1" || got.Preview.Env["LF_PREVIEW_ID"] != "pe-1" {
 		t.Fatalf("task preview = %+v", got.Preview)
 	}
 }
@@ -240,7 +240,7 @@ func TestPreviewEnvironmentsOfConversation(t *testing.T) {
 	}
 
 	stale := time.Now().Add(-time.Hour)
-	env := domain.PreviewEnvironment{ID: "pe-c2", ConversationID: "conv", LastRunID: "ws", RepositoryID: "r", AdminPassword: "pw"}
+	env := domain.PreviewEnvironment{ID: "pe-c2", ConversationID: "conv", LastRunID: "ws", RepositoryID: "r"}
 	first, ok, err := s.ClaimPreviewEnvironmentDeploy(env, "n1", stale)
 	if err != nil || !ok || first.ConversationID != "conv" {
 		t.Fatalf("first claim = %+v %v %v", first, ok, err)
