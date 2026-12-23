@@ -345,8 +345,12 @@ func agentCLICommand(kind string, o AgentCLICommandOptions, input *AgentCLIConve
 		argv = append(argv, extra...)
 	case AgentCLIKiro:
 		// --v3 pins the engine: headless runs otherwise pick V2 or V3 from
-		// flags and settings. Without --trust-workspace a repository's own
-		// .kiro hooks, agents and MCP servers stay unloaded. Headless Kiro
+		// flags and settings. Even without --trust-workspace, headless Kiro
+		// loads the working directory's .kiro (MCP servers, hooks, steering)
+		// and runs their commands (verified on 3.4.0 and 3.14.0), so a
+		// repository must not be the working directory of a run that holds
+		// more than the repository itself; requirement clarification runs in
+		// a platform directory instead (executeClarify). Headless Kiro
 		// cancels every call it does not trust, so AI 对话 trusts only the
 		// read tools and the MCP servers; the PreToolUse hook
 		// (InstallConversationApproval) still sees each call.

@@ -5,19 +5,19 @@ import { test, expect, watchErrors } from './fixtures.mjs';
 
 // Keep in sync with viewTitles() in web/app.js; a renamed or dropped view is
 // a visible product change the suite should notice. 通道管理 (bots) is behind
-// the channelsVisible platform switch (平台管理 → 功能开关, off by default) and
-// checked by its own test below.
+// the channelsVisible platform switch (平台管理 → 功能开关, off by default);
+// its hidden state is checked by its own test below.
 const TITLES = {
   collaboration: 'AI 工作台', issues: '需求列表', aiSchedules: '定时任务', assistant: 'AI 助手', runs: '运行记录',
   approvals: '待我确认', sops: '流程模板', flow: '流程设计', agents: '角色定义', mcp: '能力资产', rules: '能力资产', skills: '能力资产',
   knowledge: '我的知识库', sandboxes: '沙箱管理', observability: '统计', evolution: 'RSI工作台', projects: '项目配置', projectCredentials: '凭据管理',
-  platform: '平台管理', runners: '执行机器', settings: '个人配置', guide: '访问密钥',
+  platform: '平台管理', runners: '执行机器', settings: '个人配置', guide: '访问密钥', bots: '通道管理',
 };
 // Only offered for some roles; the app redirects otherwise.
 const CONDITIONAL = ['platform'];
 // Behind a platform switch (平台管理 → 功能开关): checked only when its
 // sidebar entry is shown on this instance.
-const SWITCHED = ['evolution'];
+const SWITCHED = ['evolution', 'bots'];
 const ASSET_VIEWS = ['rules', 'skills', 'sandboxes'];
 const RETIRED = ['metrics', 'businessDomains', 'businessDomainManagement'];
 const projects = [process.env.AGENTFLOW_E2E_VIEW_PROJECT || 'welcome', null];

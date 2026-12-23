@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,20 +29,29 @@ func TestUnavailableKiroRefusedAtEveryTurnEntry(t *testing.T) {
 		name string
 		// run sends the refused turn; running is the generation already in
 		// progress (steer only), "" otherwise.
-		run func(t *testing.T, h *assistantHandlers, user domain.User, session string) (rec *httptest.ResponseRecorder, running string)
+		// started is closed once the turn in progress reached the model.
+		run func(t *testing.T, h *assistantHandlers, user domain.User, session string, started <-chan struct{}) (rec *httptest.ResponseRecorder, running string)
 	}{
-		{"generations", func(t *testing.T, h *assistantHandlers, user domain.User, session string) (*httptest.ResponseRecorder, string) {
+		{"generations", func(t *testing.T, h *assistantHandlers, user domain.User, session string, started <-chan struct{}) (*httptest.ResponseRecorder, string) {
 			c, rec := workbenchContext(user, "POST", "/api/assistant/generations", body(session))
 			h.startGeneration(c)
 			return rec, ""
 		}},
-		{"chat", func(t *testing.T, h *assistantHandlers, user domain.User, session string) (*httptest.ResponseRecorder, string) {
+		{"chat", func(t *testing.T, h *assistantHandlers, user domain.User, session string, started <-chan struct{}) (*httptest.ResponseRecorder, string) {
 			c, rec := workbenchContext(user, "POST", "/api/assistant/chat", body(session))
 			h.chat(c)
 			return rec, ""
 		}},
-		{"steer", func(t *testing.T, h *assistantHandlers, user domain.User, session string) (*httptest.ResponseRecorder, string) {
+		{"steer", func(t *testing.T, h *assistantHandlers, user domain.User, session string, started <-chan struct{}) (*httptest.ResponseRecorder, string) {
 			g := startKiroGeneration(t, h, user, session)
+			// The turn runs in the background and checks the CLI on its way
+			// to the model. Making Kiro unavailable before it got there ended
+			// the turn, and the steer then found nothing running (409).
+			select {
+			case <-started:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the Kiro turn never reached the model")
+			}
 			kiroCLIInstalled = func() bool { return false }
 			c, rec := workbenchContext(user, "POST", "/api/assistant/sessions/"+session+"/generation/steer?generationId="+g.ID, bytes.NewBufferString(`{"content":"改一下","model":"kiro:auto"}`))
 			c.Params = gin.Params{{Key: "id", Value: session}}
@@ -55,10 +65,13 @@ func TestUnavailableKiroRefusedAtEveryTurnEntry(t *testing.T) {
 			// returns at once keeps a missing refusal from hanging chat().
 			release := make(chan struct{})
 			t.Cleanup(func() { close(release) })
+			started := make(chan struct{})
+			var once sync.Once
 			h.generate = func(ctx context.Context, _ string, _ domain.User) (string, error) {
 				if tc.name != "steer" {
 					return "ok", nil
 				}
+				once.Do(func() { close(started) })
 				select {
 				case <-release:
 				case <-ctx.Done():
@@ -67,7 +80,7 @@ func TestUnavailableKiroRefusedAtEveryTurnEntry(t *testing.T) {
 			}
 			kiroCLIInstalled = func() bool { return false }
 			session := "kiro-refused-" + tc.name
-			rec, running := tc.run(t, h, user, session)
+			rec, running := tc.run(t, h, user, session, started)
 			var got struct{ Error string }
 			_ = json.Unmarshal(rec.Body.Bytes(), &got)
 			if rec.Code != 400 || got.Error != assistantEngineMissingKey(runtime.AgentCLIKiro) {
