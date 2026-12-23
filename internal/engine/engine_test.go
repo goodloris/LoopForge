@@ -2438,6 +2438,9 @@ func TestPassFailedScriptContinuesDownstream(t *testing.T) {
 		t.Fatalf("hard status = %s", before.Nodes["hard"].Status)
 	}
 	attempt := before.Nodes["hard"].Attempt
+	if err := e.CheckPass(r.ID, "hard"); err != nil {
+		t.Fatalf("CheckPass on a failed script: %v", err)
+	}
 	if err := e.Pass(r.ID, "hard", "人工确认脚本误报"); err != nil {
 		t.Fatal(err)
 	}
@@ -2516,6 +2519,10 @@ func TestPassRejectsAgentNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(t.TempDir()))
+	// The assistant's draft preflight gives the same answer without a write.
+	if err := e.CheckPass(run.ID, "agent"); err == nil || !strings.Contains(err.Error(), "script") {
+		t.Fatalf("CheckPass error = %v, want script-only", err)
+	}
 	if err := e.Pass(run.ID, "agent", "补充信息"); err == nil || !strings.Contains(err.Error(), "script") {
 		t.Fatalf("Pass error = %v, want script-only", err)
 	}
@@ -2535,6 +2542,15 @@ func TestPassRejectsActiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(s, runtime.NewManager(t.TempDir()))
+	if err := e.CheckPass(run.ID, "gate"); err == nil || !strings.Contains(err.Error(), "still active") {
+		t.Fatalf("CheckPass error = %v, want still active", err)
+	}
+	if err := e.CheckApprove(run.ID, "gate"); err != nil {
+		t.Fatalf("CheckApprove on a waiting gate: %v", err)
+	}
+	if err := e.CheckApprove(run.ID, "missing"); err == nil {
+		t.Fatal("CheckApprove accepted a node that is not waiting")
+	}
 	if err := e.Pass(run.ID, "gate", ""); err == nil || !strings.Contains(err.Error(), "still active") {
 		t.Fatalf("Pass error = %v, want still active", err)
 	}

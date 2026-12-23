@@ -723,6 +723,9 @@ func (h *assistantHandlers) commitTurnTranscript(g domain.AssistantGeneration, s
 	}
 	changed := false
 	if message, worth := turnTranscriptMessage(g, session.Model, stopped); worth && (len(session.Messages) == 0 || session.Messages[len(session.Messages)-1].Role != "assistant") {
+		if steer != nil {
+			message = markSteeredWithoutReply(message)
+		}
 		session.Messages = append(session.Messages, message)
 		changed = true
 	}

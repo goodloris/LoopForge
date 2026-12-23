@@ -17,6 +17,39 @@ export function displayCopy(text) {
   return String(text).split("\n").map((line) => window.lfTranslate(line)).join("\n");
 }
 
+// Messages the platform writes on the user's behalf, not the user's own words.
+const PLATFORM_AUTHORED = /^已确认并执行 [a-z_]+。请核对这条草稿的保存回执/;
+
+// conversationLanguage is the language of the user's latest own message:
+// "zh" with any CJK character, "en" with Latin letters and no CJK, "" when
+// the conversation has no such message yet. Scheduled and Bot triggers and
+// the draft confirmation the client sends are not the user's own words.
+export function conversationLanguage(messages) {
+  for (let i = (messages || []).length - 1; i >= 0; i--) {
+    const m = messages[i];
+    const text = String(m?.content || "");
+    if (m?.role !== "user" || m.trigger || !text.trim() || PLATFORM_AUTHORED.test(text)) continue;
+    if (/[\u3400-\u9fff\uf900-\ufaff]/.test(text)) return "zh";
+    if (/[A-Za-z]/.test(text)) return "en";
+  }
+  return "";
+}
+
+// conversationCopy is a prompt the client fills in for the user: in the
+// language the user has been writing in, else in the UI language. The model
+// answers in the language of the prompt, so a Chinese conversation under an
+// English UI must not get an English prompt (#127).
+export function conversationCopy(text, messages) {
+  switch (conversationLanguage(messages)) {
+    case "zh":
+      return text;
+    case "en":
+      return typeof globalThis.window?.lfTranslate === "function" ? displayCopy(text) : text;
+    default:
+      return displayCopy(text);
+  }
+}
+
 export function displayProjectName(id, name) {
   return id === "welcome" && name === "Loopool 体验项目" ? displayCopy(name) : name;
 }

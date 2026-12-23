@@ -7013,7 +7013,7 @@ Object.assign(window.LF_I18N_EN, {
   "当前没有生成中的回复": "No reply in progress",
   "有新回复未读": "Unread reply",
   "引导": "Steer",
-  "打断当前回复，立即发送这条": "Interrupt the current reply and send this now",
+  "打断当前回复和正在运行的命令，立即发送这条": "Interrupt the current reply and any running command, and send this now",
   "立即发送这条": "Send this now",
   "排队中的消息": "Queued messages",
   "结束后继续发送": "Send when the reply finishes",

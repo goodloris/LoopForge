@@ -65,7 +65,7 @@ import { CLIInstallAction, displayCLIInstallNotice, isCLIInstallNotice } from ".
 import { credentialFieldForEngine, openCredentialSettings } from "./credentials";
 import { groupSessionHistory, scheduledSession, sessionProjectName } from "./session-history.js";
 import { runSessionState, sessionName, sessionReplyStatus, sessionTooltip, sidebarReplyStatus } from "./session-status.js";
-import { displayCopy, displayProjectName, uiText } from "./display-copy.js";
+import { conversationCopy, displayCopy, displayProjectName, uiText } from "./display-copy.js";
 import { unreadReply, useReadReplies } from "./session-unread.js";
 import ReferenceInput from "./ReferenceInput";
 import Participants, { Avatar, authorFor } from "./Participants";
@@ -2706,8 +2706,9 @@ export default function App() {
                   })
                 }
                 onAsk={(item) => {
-                  setText(displayCopy(
+                  setText(conversationCopy(
                     `运行 ${item.runId} 的「${item.nodeName}」节点${item.kind === "failed" ? "失败了" : "在等待人工确认"}，帮我分析具体卡在哪里、原因是什么、需要谁做什么。`,
+                    messages,
                   ));
                   document
                     .querySelector('textarea[aria-label="消息"]')

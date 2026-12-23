@@ -409,3 +409,42 @@ func TestSteerKeepsConversationCLI(t *testing.T) {
 		})
 	}
 }
+
+// A steer that interrupts a turn before it wrote any reply text keeps the
+// tool rows and says what was interrupted, instead of an empty bubble (#123).
+func TestSteeredTurnWithoutTextSaysWhatWasInterrupted(t *testing.T) {
+	h, user := workbenchFixture(t)
+	session := domain.AssistantSession{ID: "steer-empty", Model: "default", Messages: []assistantMessage{{Role: "user", Content: "盯着 CI"}}}
+	if err := h.repo.PutAssistantSession(user.ID, session); err != nil {
+		t.Fatal(err)
+	}
+	activity := []domain.AssistantActivityEvent{
+		{Kind: "status", Text: "正在调用模型…"},
+		{Kind: "tool", Tool: "run_command", Text: "正在调用 run_command · for i in $(seq 1 10); do sleep 60; gh run list; done"},
+	}
+	generation := domain.AssistantGeneration{ID: "steered-empty", SessionID: session.ID, UserID: user.ID,
+		Stream: &domain.AssistantStreamSnapshot{Activity: activity}}
+	if err := h.commitTurnTranscript(generation, &domain.AssistantSteer{Content: "你在等什么？", TriggerID: "s1"}, false); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := h.repo.AssistantSession(user.ID, session.ID)
+	if len(stored.Messages) != 3 {
+		t.Fatalf("messages = %+v", stored.Messages)
+	}
+	reply := stored.Messages[1]
+	var payload struct{ Message string }
+	_ = json.Unmarshal([]byte(reply.Content), &payload)
+	want := "已被插话打断，未输出回复（当时正在执行：run_command · for i in $(seq 1 10); do sleep 60; gh run list; done）"
+	if payload.Message != want || reply.Unfinished != want || len(reply.Activity) != 2 {
+		t.Fatalf("steered reply = %q unfinished=%q activity=%d", payload.Message, reply.Unfinished, len(reply.Activity))
+	}
+
+	// Text written before the steer is kept as is.
+	kept := markSteeredWithoutReply(domain.AssistantMessage{Content: `{"drafts":[],"message":"先看日志"}`})
+	if !strings.Contains(kept.Content, "先看日志") || kept.Unfinished != "" {
+		t.Fatalf("reply with text changed: %+v", kept)
+	}
+	if note := steeredReplyNote(nil); note != "已被插话打断，未输出回复" {
+		t.Fatalf("note without a tool = %q", note)
+	}
+}
