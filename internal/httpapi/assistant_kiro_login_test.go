@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,17 +20,23 @@ const kiroLoginExpiredStderr = "Error: Auth refresh callback failed: Internal er
 // fakeExpiringKiroCLI installs a kiro-cli that fails the first `fails` runs
 // the way kiro-cli 3.4.0 did when its login copy could not be refreshed, and
 // answers later runs. It returns the file collecting one byte per run.
-func fakeExpiringKiroCLI(t *testing.T, fails int) string {
+func fakeExpiringKiroCLI(t *testing.T, fails int, progress ...bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	runs := filepath.Join(dir, "runs")
 	final, _ := json.Marshal(map[string]any{"type": "runFinished", "data": map[string]any{"sessionId": "sess_expiring", "status": "success", "stopReason": "end_turn", "finalText": "已完成"}})
+	// A failing run that made progress first called a tool.
+	step := ""
+	if len(progress) > 0 && progress[0] {
+		step = `printf '%s\n' '{"type":"sessionUpdate","data":{"sessionId":"sess_expiring","update":{"sessionUpdate":"tool_call","toolCallId":"run_command_toolu_1","title":"Run tests","rawInput":{"command":"go test ./..."}}}}'
+  `
+	}
 	script := `#!/bin/sh
 printf x >> '` + runs + `'
 n=$(wc -c < '` + runs + `')
-if [ "$n" -le ` + string(rune('0'+fails)) + ` ]; then
+if [ "$n" -le ` + strconv.Itoa(fails) + ` ]; then
   printf '%s\n' '{"type":"runStarted","data":{"payloadSchema":"acp","engine":"v3"}}'
-  echo '` + kiroLoginExpiredStderr + `' >&2
+  ` + step + `  echo '` + kiroLoginExpiredStderr + `' >&2
   exit 1
 fi
 printf '%s\n' '` + string(final) + `'
@@ -76,9 +83,9 @@ func TestKiroTurnRetriesOnceAfterLoginExpiry(t *testing.T) {
 	}
 }
 
-// A second expiry in the same turn is not retried again and is reported as
-// an executor login failure, not a generic generation failure.
-func TestKiroTurnLoginExpiryRetriedOnlyOnce(t *testing.T) {
+// A second expiry after a segment that did nothing is not retried again and
+// is reported as an executor login failure, not a generic generation failure.
+func TestKiroTurnLoginExpiryWithoutProgressRetriedOnlyOnce(t *testing.T) {
 	defer func(previous func() bool) { kiroCLIInstalled = previous }(kiroCLIInstalled)
 	kiroCLIInstalled = func() bool { return true }
 	runs := fakeExpiringKiroCLI(t, 2)
@@ -114,5 +121,36 @@ func TestKiroLoginExpiryClassification(t *testing.T) {
 		if runtime.KiroLoginExpired(text) {
 			t.Fatalf("misread as expiry: %q", text)
 		}
+	}
+}
+
+// Each segment that made progress before its login expired is resumed again,
+// so a long turn survives several expiries (#122).
+func TestKiroTurnResumesAgainAfterProgress(t *testing.T) {
+	defer func(previous func() bool) { kiroCLIInstalled = previous }(kiroCLIInstalled)
+	kiroCLIInstalled = func() bool { return true }
+	runs := fakeExpiringKiroCLI(t, 3, true)
+	h, user := workbenchFixture(t)
+	if code, body := kiroChatTurn(t, h, user, "kiro-expiry-progress"); code != 200 || !strings.Contains(body, "已完成") {
+		t.Fatalf("turn after three expiries with progress = %d %s", code, body)
+	}
+	if n := kiroRunCount(t, runs); n != 4 {
+		t.Fatalf("kiro-cli runs = %d, want three resumes", n)
+	}
+}
+
+// Resumes stop at assistantKiroLoginMaxRetries even when every segment made
+// progress.
+func TestKiroTurnLoginExpiryRetriesAreBounded(t *testing.T) {
+	defer func(previous func() bool) { kiroCLIInstalled = previous }(kiroCLIInstalled)
+	kiroCLIInstalled = func() bool { return true }
+	runs := fakeExpiringKiroCLI(t, 50, true)
+	h, user := workbenchFixture(t)
+	code, body := kiroChatTurn(t, h, user, "kiro-expiry-bounded")
+	if code == 200 || !strings.Contains(body, "Kiro CLI 登录已失效") {
+		t.Fatalf("unbounded or misclassified: %d %s", code, body)
+	}
+	if n := kiroRunCount(t, runs); n != 1+assistantKiroLoginMaxRetries {
+		t.Fatalf("kiro-cli runs = %d, want %d", n, 1+assistantKiroLoginMaxRetries)
 	}
 }

@@ -85,10 +85,10 @@ func KiroLoginAvailable() bool {
 }
 
 // KiroLoginExpired reports a Kiro CLI error that says its login ran out
-// mid-run: the access token expired and kiro-cli could not refresh it, for
-// example because the machine's login was replaced (`kiro-cli logout` revokes
-// the refresh token every copy shares). A fresh copy of the machine's current
-// login (copyKiroLogin, rerun by every turn) can recover from it.
+// mid-run: the access token expired and kiro-cli could not refresh it (the
+// copied login has no refresh token, or the machine's login was replaced).
+// A fresh copy of the machine's current login (copyKiroLogin, rerun by every
+// turn) can recover from it.
 func KiroLoginExpired(text string) bool {
 	text = strings.ToLower(text)
 	return strings.Contains(text, "auth refresh callback failed") ||
@@ -98,24 +98,26 @@ func KiroLoginExpired(text string) bool {
 
 // copyKiroLogin writes a kiro-cli database into home that holds only the
 // login (auth_kv kirocli:odic:*) and the schema: no conversations, history or
-// state of the machine. The copy refreshes its own access token; the refresh
-// token does not rotate, so the original keeps working (verified against
-// kiro-cli 3.3.0 with IAM Identity Center; sandbox logs of 3.4.0 show copies
-// refreshing over the network an hour into a run). A copy cannot outlive the
-// machine's login: once it is replaced (logout revokes the refresh token),
-// the copy's next refresh fails and kiro-cli drops its token. The next run
-// copies the current login again, which is how a chat turn recovers
-// (KiroLoginExpired).
+// state of the machine. With a refresh token the copy refreshes its own
+// access token (verified against kiro-cli 3.3.0 with IAM Identity Center).
+// A login without one, which an external account manager may write and
+// renew, cannot be refreshed in the copy, so registerKiroLoginCopy keeps the
+// copy on the machine's current token for as long as the run lasts (#122).
 func copyKiroLogin(home AgentCLIHome, rel string) error {
 	source := kiroLoginDatabase()
 	if source == "" || !KiroLoginAvailable() {
 		return errors.New("Kiro CLI 未登录：请在执行机器上运行 kiro-cli login（订阅登录）")
 	}
+	written, _ := kiroLoginExpiry(source)
 	data, err := kiroLoginSnapshot(source)
 	if err != nil {
 		return fmt.Errorf("复制 Kiro CLI 登录失败：%w", err)
 	}
-	return writeAgentCLIFile(home, rel, data)
+	if err := writeAgentCLIFile(home, rel, data); err != nil {
+		return err
+	}
+	registerKiroLoginCopy(home, rel, written)
+	return nil
 }
 
 // kiroLoginSnapshot reads source through SQLite (consistent under its lock

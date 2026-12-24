@@ -641,9 +641,11 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			// drains output and lets each CLI commit tool results to its native
 			// journal before the next process is allowed to resume that journal.
 			restarted := false
-			// One retry per turn on a fresh copy of the machine's Kiro login
-			// (copyKiroLogin runs again for the next process).
-			kiroLoginRetried := false
+			// Retries on a fresh copy of the machine's Kiro login
+			// (copyKiroLogin runs again for the next process): the first
+			// always, later ones only after a segment that made progress, so
+			// a login that stays broken fails the turn instead of looping.
+			kiroLoginRetries := 0
 			compactLevel := 0
 			reportSkillLinks := func(paths []string) {
 				reportRemovedConversationSkillLinks(ctx, u, paths, toolSession.Notify)
@@ -760,12 +762,12 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					assistantDiagnosticsFrom(ctx).platform("cli.handoff_phase_error", "交接已开始，旧阶段异常结束："+err.Error()+"；继续交接", u)
 					err = nil
 				}
-				if err != nil && ctx.Err() == nil && !kiroLoginRetried && turnEngine == runtime.AgentCLIKiro && !runnerLogin && runtime.KiroLoginExpired(err.Error()) {
+				if err != nil && ctx.Err() == nil && kiroLoginRetries < assistantKiroLoginMaxRetries && (kiroLoginRetries == 0 || progressed.Load()) && turnEngine == runtime.AgentCLIKiro && !runnerLogin && runtime.KiroLoginExpired(err.Error()) {
 					// The copied login could not be refreshed mid-run, for
 					// example because the machine's login was replaced. The
 					// next process gets a copy of the current login; work done
 					// so far is in the native journal, so resume it.
-					kiroLoginRetried = true
+					kiroLoginRetries++
 					assistantDiagnosticsFrom(ctx).platform("cli.auth_recovered", "Kiro CLI 登录在运行中失效（"+err.Error()+"），换用平台当前的登录续接本轮", u)
 					toolSession.Notify("thought", assistantStreamEvent{Kind: "status", Text: req.language.Text(assistantKiroLoginRecoveredStatus, assistantKiroLoginRecoveredStatusEnglish)})
 					if progressed.Load() {
