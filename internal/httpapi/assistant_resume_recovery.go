@@ -21,6 +21,11 @@ const (
 
 	assistantContextCompactStatus = "对话上下文接近上限，已自动压缩早期历史并重建会话继续回答。"
 
+	// assistantKiroLoginMaxRetries bounds the resumes of one turn after an
+	// expired Kiro login; with the copy kept in sync (registerKiroLoginCopy)
+	// they are a fallback.
+	assistantKiroLoginMaxRetries = 6
+
 	assistantKiroLoginRecoveredStatus        = "Kiro CLI 登录在运行中失效，已换用平台当前的登录继续本轮。"
 	assistantKiroLoginRecoveredStatusEnglish = "The Kiro CLI login expired mid-run. Continuing this turn on the platform's current login."
 	// Internal control text for the resumed native session.
