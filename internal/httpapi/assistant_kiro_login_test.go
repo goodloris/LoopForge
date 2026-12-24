@@ -154,3 +154,134 @@ func TestKiroTurnLoginExpiryRetriesAreBounded(t *testing.T) {
 		t.Fatalf("kiro-cli runs = %d, want %d", n, 1+assistantKiroLoginMaxRetries)
 	}
 }
+
+// kiro-cli 3.14.0's answer when the current login cannot resume a journal,
+// for example one created under the account the machine used before.
+const kiroNotLoggedInStderr = "Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first."
+
+// fakeKiroCLIRefusingResume installs a kiro-cli that answers new sessions and
+// fails every --resume-id run like kiro-cli 3.14.0 after the machine's login
+// was switched to another account. With freshFails it also fails new
+// sessions, as a login that is really gone does. It returns the file that
+// collects "resume" or "fresh" per run.
+func fakeKiroCLIRefusingResume(t *testing.T, freshFails bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	runs := filepath.Join(dir, "runs")
+	final, _ := json.Marshal(map[string]any{"type": "runFinished", "data": map[string]any{"sessionId": "sess_new_account", "status": "success", "stopReason": "end_turn", "finalText": "已完成"}})
+	freshExit := "0"
+	if freshFails {
+		freshExit = "1"
+	}
+	script := `#!/bin/sh
+if [ "$1" = --version ]; then echo 'kiro-cli 3.14.0'; exit 0; fi
+kind=fresh
+for a; do if [ "$a" = --resume-id ]; then kind=resume; fi; done
+echo "$kind" >> '` + runs + `'
+if [ "$kind" = resume ] || [ ` + freshExit + ` = 1 ]; then
+  printf '%s\n' '{"type":"runStarted","data":{"payloadSchema":"acp","engine":"v3"}}'
+  echo '` + kiroNotLoggedInStderr + `' >&2
+  exit 1
+fi
+printf '%s\n' '` + string(final) + `'
+`
+	bin := filepath.Join(dir, "kiro-cli")
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_KIRO_BIN", bin)
+	t.Setenv("AGENTFLOW_KIRO_DATA_DIR", "")
+	return runs
+}
+
+// kiroSessionOnOldAccount runs a first turn, then records the project
+// conversation's native session as one an earlier turn left on the account the
+// machine used before, so the next turn resumes it.
+func kiroSessionOnOldAccount(t *testing.T, h *assistantHandlers, user domain.User, id string) {
+	t.Helper()
+	if code, body := kiroChatTurn(t, h, user, id); code != 200 {
+		t.Fatalf("first turn = %d %s", code, body)
+	}
+	saved, ok := h.repo.AssistantSession(user.ID, id)
+	if !ok {
+		t.Fatalf("session %s not saved", id)
+	}
+	root := assistantSharedSessionRoot(id)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(assistantNativeCheckpoint{SessionID: "afdnoldaccount", Ready: true, HistoryRevision: saved.HistoryRevision, MessageHashes: assistantMessageHashes(saved.Messages)})
+	if err := os.WriteFile(filepath.Join(root, "session.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentCLISessionsPath(root), []byte(`{"kiro:afdnoldaccount":"sess_old_account"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// kiroFollowUpTurn sends the next user message after the stored transcript.
+func kiroFollowUpTurn(t *testing.T, h *assistantHandlers, user domain.User, id string) (int, string) {
+	t.Helper()
+	saved, _ := h.repo.AssistantSession(user.ID, id)
+	messages := append(append([]assistantMessage{}, saved.Messages...), assistantMessage{Role: "user", Content: "继续"})
+	body, _ := json.Marshal(assistantRequest{ProjectID: "workbench", SessionID: id, Executor: runtime.AgentCLIKiro, Model: "auto", Messages: messages})
+	c, w := workbenchContext(user, "POST", "/api/assistant/chat", bytes.NewBuffer(body))
+	h.chat(c)
+	return w.Code, w.Body.String()
+}
+
+func kiroRunKinds(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("kiro-cli did not run: %v", err)
+	}
+	return strings.Join(strings.Fields(string(data)), ",")
+}
+
+// After the machine's login moves to another account, the existing native
+// session cannot be resumed while a new one works. The turn retries the
+// resume once on the current login, then rebuilds the native session from
+// the platform transcript instead of failing every later turn.
+func TestKiroTurnStartsFreshSessionWhenResumeStaysLoggedOut(t *testing.T) {
+	defer func(previous func() bool) { kiroCLIInstalled = previous }(kiroCLIInstalled)
+	kiroCLIInstalled = func() bool { return true }
+	runs := fakeKiroCLIRefusingResume(t, false)
+	h, user := workbenchFixture(t)
+	kiroSessionOnOldAccount(t, h, user, "kiro-switched-account")
+	if err := os.Remove(runs); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := kiroFollowUpTurn(t, h, user, "kiro-switched-account"); code != 200 || !strings.Contains(body, "已完成") {
+		t.Fatalf("turn after the account switch = %d %s", code, body)
+	}
+	if got := kiroRunKinds(t, runs); got != "resume,resume,fresh" {
+		t.Fatalf("kiro-cli runs = %s, want two resumes and one fresh session", got)
+	}
+	data, err := os.ReadFile(filepath.Join(assistantSharedSessionRoot("kiro-switched-account"), "session.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checkpoint assistantNativeCheckpoint
+	if err := json.Unmarshal(data, &checkpoint); err != nil || checkpoint.SessionID == "afdnoldaccount" || !checkpoint.Ready {
+		t.Fatalf("checkpoint still points at the old session: %s", data)
+	}
+}
+
+// A login that is really gone also fails the fresh session; the turn then
+// stops after it and reports the expired login.
+func TestKiroTurnFreshSessionAfterLoggedOutResumeIsBounded(t *testing.T) {
+	defer func(previous func() bool) { kiroCLIInstalled = previous }(kiroCLIInstalled)
+	kiroCLIInstalled = func() bool { return true }
+	fakeKiroCLIRefusingResume(t, false)
+	h, user := workbenchFixture(t)
+	kiroSessionOnOldAccount(t, h, user, "kiro-logged-out")
+	runs := fakeKiroCLIRefusingResume(t, true)
+	code, body := kiroFollowUpTurn(t, h, user, "kiro-logged-out")
+	if code == 200 || !strings.Contains(body, "Kiro CLI 登录已失效") {
+		t.Fatalf("broken login not reported: %d %s", code, body)
+	}
+	if got := kiroRunKinds(t, runs); got != "resume,resume,fresh" {
+		t.Fatalf("kiro-cli runs = %s, want two resumes and one fresh session", got)
+	}
+}
