@@ -24,9 +24,14 @@ type PlatformSettings struct {
 	// whose runs can be replayed in isolation, which most code delivery
 	// LOOPs cannot. It only controls display; the evolution API and any
 	// SOP policy already enabled keep running.
-	EvolutionWorkbenchVisible bool      `json:"evolutionWorkbenchVisible,omitempty"`
-	UpdatedBy                 string    `json:"updatedBy,omitempty"`
-	UpdatedAt                 time.Time `json:"updatedAt,omitempty"`
+	EvolutionWorkbenchVisible bool `json:"evolutionWorkbenchVisible,omitempty"`
+	// ChannelsVisible shows 通道管理 (WeCom, Feishu and DingTalk Bot
+	// channels) in the web UI. Off by default. It only controls display:
+	// Bots already configured keep receiving messages and sending
+	// notifications.
+	ChannelsVisible bool      `json:"channelsVisible,omitempty"`
+	UpdatedBy       string    `json:"updatedBy,omitempty"`
+	UpdatedAt       time.Time `json:"updatedAt,omitempty"`
 }
 
 // PublicURLMaxLen bounds the stored address.

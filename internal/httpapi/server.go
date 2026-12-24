@@ -987,6 +987,7 @@ func (s *Server) bootstrap(c *gin.Context) {
 		sponsoredModel = sharedModels[0]
 	}
 	lang := locale.Request(c.Request)
+	platformSettings := s.repo.PlatformSettings()
 	c.JSON(200, map[string]any{
 		"businessDomains": businessDomains, "projects": domain.PublicProjects(projects), "repositories": domain.PublicRepositories(repositories),
 		"agents": catalogAgents(agents, lang), "rules": rules, "skills": skills, "mcpServers": mcpServers,
@@ -1007,9 +1008,10 @@ func (s *Server) bootstrap(c *gin.Context) {
 		// (AGENTFLOW_DEFAULT_EXECUTOR). The web hides CodeBuddy-only
 		// setup when it is not codebuddy.
 		"defaultExecutor": repo.DefaultExecutorID(),
-		// Platform switch (平台管理 → 功能开关); the RSI workbench is hidden
-		// unless an administrator turns it on.
-		"evolutionWorkbenchVisible": s.repo.PlatformSettings().EvolutionWorkbenchVisible,
+		// Platform switches (平台管理 → 功能开关); the RSI workbench and
+		// 通道管理 are hidden unless an administrator turns them on.
+		"evolutionWorkbenchVisible": platformSettings.EvolutionWorkbenchVisible,
+		"channelsVisible":           platformSettings.ChannelsVisible,
 	})
 }
 

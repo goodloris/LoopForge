@@ -11,14 +11,16 @@ import (
 
 type platformFeaturesView struct {
 	// EvolutionWorkbenchVisible shows the RSI workbench in the web UI.
-	EvolutionWorkbenchVisible bool   `json:"evolutionWorkbenchVisible"`
-	UpdatedBy                 string `json:"updatedBy,omitempty"`
-	UpdatedAt                 string `json:"updatedAt,omitempty"`
+	EvolutionWorkbenchVisible bool `json:"evolutionWorkbenchVisible"`
+	// ChannelsVisible shows 通道管理 (Bot channels) in the web UI.
+	ChannelsVisible bool   `json:"channelsVisible"`
+	UpdatedBy       string `json:"updatedBy,omitempty"`
+	UpdatedAt       string `json:"updatedAt,omitempty"`
 }
 
 func (h *platformSettingsHandlers) featuresView() platformFeaturesView {
 	settings := h.repo.PlatformSettings()
-	out := platformFeaturesView{EvolutionWorkbenchVisible: settings.EvolutionWorkbenchVisible, UpdatedBy: settings.UpdatedBy}
+	out := platformFeaturesView{EvolutionWorkbenchVisible: settings.EvolutionWorkbenchVisible, ChannelsVisible: settings.ChannelsVisible, UpdatedBy: settings.UpdatedBy}
 	if !settings.UpdatedAt.IsZero() {
 		out.UpdatedAt = settings.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z")
 	}
@@ -47,6 +49,7 @@ func (h *platformSettingsHandlers) saveFeatures(c *gin.Context) {
 	}
 	var input struct {
 		EvolutionWorkbenchVisible *bool `json:"evolutionWorkbenchVisible"`
+		ChannelsVisible           *bool `json:"channelsVisible"`
 	}
 	if !decodeLimit(c, &input, 4<<10) {
 		return
@@ -54,6 +57,9 @@ func (h *platformSettingsHandlers) saveFeatures(c *gin.Context) {
 	settings := h.repo.PlatformSettings()
 	if input.EvolutionWorkbenchVisible != nil {
 		settings.EvolutionWorkbenchVisible = *input.EvolutionWorkbenchVisible
+	}
+	if input.ChannelsVisible != nil {
+		settings.ChannelsVisible = *input.ChannelsVisible
 	}
 	settings.UpdatedBy = ""
 	if user, ok := h.requestUser(c.Request, true); ok {

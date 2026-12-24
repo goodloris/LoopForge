@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp, settle } from '../lib/load-app.mjs';
+import { loadApp, sampleBootstrap, settle } from '../lib/load-app.mjs';
 
-// 通道管理（企业微信 Bot 通知通道）在 channelsEnabled=false 时从界面移除：导航、命令
-// 面板没有入口，直接访问路由跳回工作台，SOP/定时任务的通道选择器按历史配置显示或隐藏。
+// 通道管理（企业微信、飞书、钉钉 Bot 通道）在平台管理 → 功能开关关闭（bootstrap 的
+// channelsVisible 不为 true，新平台默认）时隐藏：导航、命令面板没有入口，直接访问路由
+// 跳回工作台，SOP/定时任务的通道选择器按历史配置显示或隐藏。
 
 test('the 通道管理 entry is gone from the sidebar, command palette and view titles', async (t) => {
   const app = await loadApp();
   t.after(app.close);
 
   const navBtn = app.document.querySelector('.nav[data-view="bots"]');
-  assert.equal(navBtn, null, 'the bots nav entry is removed from the sidebar');
+  assert.equal(navBtn.hidden, true, 'the bots nav entry is hidden in the sidebar');
 
   assert.equal(app.evaluate('!!viewTitles().bots'), false, 'bots has no routable title');
   assert.equal(
@@ -92,4 +93,26 @@ test('a configured project keeps the channel selector read-only rather than hidi
   assert.ok(addBtn, 'the editor renders its add-channel control');
   assert.equal(addBtn.disabled, true, 'but every control is read-only while channels are off');
   assert.equal(host.querySelector('[data-notification-manage]'), null, 'the Bot 管理 link is removed');
+});
+
+test('turning channelsVisible on shows 通道管理 at once and makes #/bots routable', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const navBtn = app.document.querySelector('.nav[data-view="bots"]');
+  assert.equal(navBtn.hidden, true);
+  app.evaluate('state.data.channelsVisible=true;renderChannelsNav()');
+  assert.equal(navBtn.hidden, false, 'the sidebar entry is shown');
+  assert.equal(app.evaluate('viewTitles().bots'), '通道管理');
+  assert.equal(app.evaluate('commandCatalog().some(c => c.title === "通道管理")'), true, 'the command palette lists 通道管理');
+  assert.equal(app.evaluate("switchView('bots'); activeViewName()"), 'bots', '#/bots opens the channels page');
+  app.evaluate('state.data.channelsVisible=false;renderChannelsNav()');
+  assert.equal(navBtn.hidden, true, 'turning it off hides the entry again');
+});
+
+test('a platform with channelsVisible on shows 通道管理 from bootstrap', async (t) => {
+  const app = await loadApp({ routes: [{ path: '/api/bootstrap', body: { ...sampleBootstrap(), channelsVisible: true } }] });
+  t.after(app.close);
+  await settle(4);
+  assert.equal(app.document.querySelector('.nav[data-view="bots"]').hidden, false);
+  assert.equal(app.evaluate('!!viewTitles().bots'), true);
 });

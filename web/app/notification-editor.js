@@ -1,10 +1,10 @@
 // Compact LOOP Bot settings and the shared AI schedule/assistant notification editor.
 const nodeBotCache=new Map(),notificationBotRequests=new Map();
-// 通道管理关闭时（channelsEnabled=false），通知通道选择器只在存在历史配置或项目已配置
-// Bot 时以只读形式展示；没有任何历史时整块隐藏。读到的绑定不改动，保存按原数据写回，
-// 后端照常发送，不改后端。重新打开功能把 app.js 的 channelsEnabled 改回 true 即可。
+// 通道管理隐藏时（平台管理 → 功能开关，channelsVisible()=false），通知通道选择器只在
+// 存在历史配置或项目已配置 Bot 时以只读形式展示；没有任何历史时整块隐藏。读到的绑定
+// 不改动，保存按原数据写回，后端照常发送，不改后端。
 function channelsNotificationHidden(host,bindings,options,remount){
- if(channelsEnabled)return false;
+ if(channelsVisible())return false;
  const wrap=host.closest('.flow-settings-notifications,.schedule-notifications');
  const hasBinding=(bindings||[]).some(b=>b&&b.botId);
  if(hasBinding)return false;
@@ -14,7 +14,7 @@ function channelsNotificationHidden(host,bindings,options,remount){
  return false;
 }
 function applyChannelsReadonly(host){
- if(channelsEnabled||!host)return;
+ if(channelsVisible()||!host)return;
  host.hidden=false;
  // The SOP notification section is static; re-show it in case a previous SOP
  // with no Bot hid it. The schedule section is re-shown per job kind upstream.

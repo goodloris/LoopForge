@@ -85,11 +85,47 @@ func TestBootstrapAdvertisesEvolutionWorkbenchSwitch(t *testing.T) {
 	if boot["evolutionWorkbenchVisible"] != false {
 		t.Fatalf("default evolutionWorkbenchVisible = %v, want false", boot["evolutionWorkbenchVisible"])
 	}
+	if boot["channelsVisible"] != false {
+		t.Fatalf("default channelsVisible = %v, want false", boot["channelsVisible"])
+	}
 	if err := s.PutPlatformSettings(domain.PlatformSettings{EvolutionWorkbenchVisible: true}); err != nil {
 		t.Fatal(err)
 	}
 	boot = requestEmptyJSON[map[string]any](t, h, http.MethodGet, "/api/bootstrap", http.StatusOK)
 	if boot["evolutionWorkbenchVisible"] != true {
 		t.Fatalf("enabled evolutionWorkbenchVisible = %v, want true", boot["evolutionWorkbenchVisible"])
+	}
+}
+
+// 通道管理 has its own switch: hidden by default, toggled without touching
+// the RSI workbench, and advertised to every member through bootstrap.
+func TestPlatformFeaturesChannelsSwitch(t *testing.T) {
+	s, h, admin, member := publicURLFixture(t, "")
+	if code, view := featuresCall(t, h, admin, http.MethodGet, ""); code != http.StatusOK || view.ChannelsVisible {
+		t.Fatalf("GET as admin = %d %+v, want channels hidden by default", code, view)
+	}
+	if code, _ := featuresCall(t, h, member, http.MethodPut, `{"channelsVisible":true}`); code != http.StatusForbidden {
+		t.Fatalf("PUT channels as a plain member = %d", code)
+	}
+	featuresCall(t, h, admin, http.MethodPut, `{"evolutionWorkbenchVisible":true}`)
+	code, view := featuresCall(t, h, admin, http.MethodPut, `{"channelsVisible":true}`)
+	if code != http.StatusOK || !view.ChannelsVisible || !view.EvolutionWorkbenchVisible {
+		t.Fatalf("enable channels = %d %+v, want both switches on", code, view)
+	}
+	if code, view := featuresCall(t, h, admin, http.MethodPut, `{"evolutionWorkbenchVisible":false}`); code != http.StatusOK || !view.ChannelsVisible {
+		t.Fatalf("RSI switch reset channels: %d %+v", code, view)
+	}
+
+	server := New(s, engine.New(s, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces"))), tracker.NewService(), "", "")
+	boot := requestEmptyJSON[map[string]any](t, server, http.MethodGet, "/api/bootstrap", http.StatusOK)
+	if boot["channelsVisible"] != true {
+		t.Fatalf("bootstrap channelsVisible = %v, want true", boot["channelsVisible"])
+	}
+	if code, view := featuresCall(t, h, admin, http.MethodPut, `{"channelsVisible":false}`); code != http.StatusOK || view.ChannelsVisible {
+		t.Fatalf("disable channels = %d %+v", code, view)
+	}
+	boot = requestEmptyJSON[map[string]any](t, server, http.MethodGet, "/api/bootstrap", http.StatusOK)
+	if boot["channelsVisible"] != false {
+		t.Fatalf("bootstrap channelsVisible after disable = %v, want false", boot["channelsVisible"])
 	}
 }

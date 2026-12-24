@@ -51,7 +51,7 @@ test('platform admin tabs separate all six settings sections and support keyboar
   app.router.get('/api/platform/accounts', { signupEnabled: true, accounts: [1, 2, 3].map((id) => ({ userId: id, loginName: `user${id}`, admin: id === 1, password: true, codeBuddyApiKeyConfigured: false })) });
   app.router.get(/^\/api\/platform\/codebuddy-key/, { configured: true, internetEnvironment: '', models: ['glm-5.1'], updatedBy: 'owner', catalog: [{ id: 'glm-5.1', name: 'GLM-5.1' }, { id: 'kimi-k2.6', name: 'Kimi-K2.6' }] });
   app.router.get('/api/platform/public-url', { source: 'env', value: 'https://loopforge.example.com', envValue: 'https://loopforge.example.com' });
-  app.router.get('/api/platform/features', { evolutionWorkbenchVisible: false });
+  app.router.get('/api/platform/features', { evolutionWorkbenchVisible: false, channelsVisible: true });
   app.evaluate(`renderPlatformAdminPanel()`);
   await settle(8);
   const host = app.document.querySelector('#platformAdminPanel');
@@ -82,6 +82,7 @@ test('platform admin tabs separate all six settings sections and support keyboar
   arrow('ArrowRight');
   assert.deepEqual(shown(), ['features']);
   assert.equal(panel('features').querySelector('input[name="evolutionWorkbenchVisible"]').checked, false, 'the RSI workbench switch reflects the server value');
+  assert.equal(panel('features').querySelector('input[name="channelsVisible"]').checked, true, 'the channels switch reflects the server value');
   arrow('ArrowRight');
   assert.deepEqual(shown(), ['accounts'], 'arrow keys wrap around');
   arrow('ArrowLeft');
