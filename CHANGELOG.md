@@ -2,6 +2,10 @@
 
 Platform releases use `vX.Y.Z` tags. This fork (goodloris/LoopForge) publishes `ghcr.io/goodloris/loopforge` from 0.5.0 on; 0.4.0 and earlier were published upstream as `ghcr.io/tencent/loopforge`. LoopForge Local packages use `local-vX.Y.Z` tags and are published by manually running the `release-local` workflow.
 
+## Unreleased
+
+- **A Kiro CLI conversation recovers after the machine's login moves to another account.** kiro-cli 3.14.0 answers a resume of a native session created under the previous account with `Not logged in`, although the current login starts new sessions. Every turn of such a conversation failed in under a second with `EXECUTOR_LOGIN_EXPIRED`, and running `kiro-cli login` again did not help. When the resume on the current login still fails before anything ran, the turn now starts a fresh native session from the platform transcript, as it already did for a rejected journal; the workspace and its unpushed commits are kept. A login that is really gone fails the fresh session too and is reported as before.
+
 ## 0.18.0 — Kiro CLI 3.14.0, long Kiro turns and a clarification security fix
 
 Released: 2026-12-24

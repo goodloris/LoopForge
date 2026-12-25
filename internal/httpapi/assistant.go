@@ -778,6 +778,28 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 					switches--
 					continue
 				}
+				if err != nil && ctx.Err() == nil && kiroLoginRetries > 0 && resume && !restarted && !progressed.Load() && turnEngine == runtime.AgentCLIKiro && !runnerLogin && runtime.KiroLoginExpired(err.Error()) {
+					// The current login still cannot resume this journal, while
+					// it can start a new session: a journal created under another
+					// account (the machine's login was switched) is answered with
+					// "Not logged in" every time. Nothing ran in this phase, so
+					// rebuild the native session from the platform transcript;
+					// the workspace is kept.
+					assistantDiagnosticsFrom(ctx).platform("cli.resume_fallback", "换用当前登录后仍无法续接原生会话（"+err.Error()+"），本阶段未执行任何操作，改用完整上下文新建原生会话重试", u)
+					restarted = true
+					if nativeSession != nil {
+						if err := nativeSession.restart(); err != nil {
+							return "", err
+						}
+						cliSessionID = nativeSession.checkpoint.SessionID
+					} else {
+						cliSessionID = newAssistantSessionID()
+					}
+					resume = false
+					prompt = h.freshPhasePrompt(req, sourceRoot, switches)
+					switches--
+					continue
+				}
 				if req.workspaceMode && !progressed.Load() && assistantWorkspaceStartupFailed(ctx, err) {
 					toolSession.workspaceStartFailed.Store(true)
 					if err := switchMode(domain.AssistantModePlatform); err != nil {
