@@ -151,7 +151,7 @@ test('feishu bot is created read-only and confirms its enterprise', async (t) =>
   assert.match(host().textContent, /App ID/);
   assert.match(host().textContent, /只读查询/);
   // Feishu/DingTalk: read-only or web confirmation, never automatic writes.
-  assert.deepEqual([...form.elements.writeApproval.options].map(o => o.value), ['readonly', 'confirm']);
+  assert.deepEqual([...form.elements.writeApproval.options].map(o => o.value), ['readonly', 'tiered', 'confirm', 'auto']);
   assert.equal(form.elements.writeApproval.value, 'readonly');
   form.elements.writeApproval.value = 'confirm';
   assert.equal(host().querySelector('option[value="dingtalk"]').disabled, false);
