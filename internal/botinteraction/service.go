@@ -361,6 +361,9 @@ func (s *Service) process(ctx context.Context, bot domain.NotificationBot, lease
 			}
 			out := OutboundMessage{InteractionID: sending.ID, Action: sending.Action, ChatID: conv.ChatID, ChatType: conv.ChatType, Text: sending.Reply, SendKey: sending.SendKey, Route: s.replyRoute(sending), Card: card}
 			res := conn.Reply(ctx, out)
+			if res.Outcome == Delivered && current.ChannelKind() == domain.BotChannelFeishu {
+				s.refreshDraftCard(ctx, conn, sending)
+			}
 			if res.Outcome == Delivered && current.ChannelKind() == domain.BotChannelWeCom && sending.Action == "" {
 				// WeCom replies stream text; a write confirmation or an
 				// "is this an answer?" question follows as a card.

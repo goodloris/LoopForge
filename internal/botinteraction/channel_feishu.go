@@ -109,6 +109,10 @@ func (f *feishuChannel) Connect(ctx context.Context, bot domain.NotificationBot,
 			return feishuToast("error", "暂时无法处理，请稍后再点一次"), nil
 		}
 		return feishuCardAnswer(ack), nil
+	}).OnP2MessageReadV1(func(context.Context, *larkim.P2MessageReadV1) error {
+		// Read receipts arrive when the app subscribes to them; they
+		// carry nothing the Bot acts on.
+		return nil
 	})
 	ready := make(chan struct{})
 	var readyOnce sync.Once

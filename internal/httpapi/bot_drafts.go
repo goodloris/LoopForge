@@ -592,9 +592,13 @@ func (h *assistantHandlers) botDraft(c *gin.Context) {
 		return
 	}
 	if strings.HasSuffix(c.Request.URL.Path, "/cancel") {
-		if err := h.repo.CancelBotPendingDraft(id, user.ID, "用户在平台页面取消", now); err != nil && !errors.Is(err, repo.ErrBotDraftNotPending) {
+		err := h.repo.CancelBotPendingDraft(id, user.ID, "用户在平台页面取消", now)
+		if err != nil && !errors.Is(err, repo.ErrBotDraftNotPending) {
 			respond(c, err)
 			return
+		}
+		if err == nil {
+			h.botDraftSettledOnPage(id)
 		}
 		draft, _ = h.repo.BotPendingDraft(id, now)
 		c.JSON(200, h.botDraftView(draft))
@@ -612,6 +616,9 @@ func (h *assistantHandlers) botDraft(c *gin.Context) {
 		return
 	}
 	current, invalid, err := h.executeBotDraft(c.Request.Context(), user, draft, req.Choices, nil)
+	if err == nil {
+		h.botDraftSettledOnPage(id)
+	}
 	switch {
 	case err != nil:
 		respond(c, err)
@@ -619,6 +626,14 @@ func (h *assistantHandlers) botDraft(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "操作已失效：" + invalid, "code": "draft_invalidated", "draft": h.botDraftView(current)})
 	default:
 		c.JSON(200, h.botDraftView(current))
+	}
+}
+
+// botDraftSettledOnPage answers in the chat, under the confirmation card,
+// that the draft was settled on the platform page.
+func (h *assistantHandlers) botDraftSettledOnPage(id string) {
+	if h.notifications != nil && h.notifications.service != nil && h.notifications.service.Interactions != nil {
+		h.notifications.service.Interactions.DraftSettledOnPage(id)
 	}
 }
 
