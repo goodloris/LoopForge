@@ -211,12 +211,6 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		c.JSON(409, gin.H{"error": "该渠道尚未开放", "code": "channel_not_ready"})
 		return
 	}
-	// 平台管理 → 功能开关 decides which channels a new Bot may use; Bots
-	// created before a channel was turned off stay editable.
-	if old == nil && !h.repo.PlatformSettings().BotChannelEnabled(channel) {
-		c.JSON(409, gin.H{"error": "平台未打开该渠道，请平台管理员在“平台管理 → 功能开关”中打开", "code": "channel_disabled"})
-		return
-	}
 	if req.WriteApproval != nil {
 		switch mode := strings.TrimSpace(*req.WriteApproval); {
 		case mode == domain.BotWriteReadOnly, mode == domain.BotWriteConfirm, mode == domain.BotWriteTiered:
@@ -287,6 +281,13 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		bot.Model = domain.DefaultNotificationReportModel
 	}
 	if !h.access(c, bot.ProjectID, true) {
+		return
+	}
+	// 平台管理 → 功能开关 decides which channels a new Bot may use; Bots
+	// created before a channel was turned off stay editable. Checked after
+	// project access so callers without access learn nothing about it.
+	if old == nil && !h.repo.PlatformSettings().BotChannelEnabled(channel) {
+		c.JSON(409, gin.H{"error": "平台未打开该渠道，请平台管理员在“平台管理 → 功能开关”中打开", "code": "channel_disabled"})
 		return
 	}
 	if old == nil {

@@ -6,13 +6,14 @@
 //    own permissions. The project roster is restored afterwards.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { api, get, post, put, del, list, cleanup, ensureProject, tokenOwner, browserSession, tokenBSkip, asB, withProjectMember } from '../lib/api.mjs';
+import { api, get, post, put, del, list, cleanup, ensureProject, tokenOwner, browserSession, tokenBSkip, asB, withProjectMember, openBotChannels } from '../lib/api.mjs';
 import { cfg, uid } from '../lib/env.mjs';
 
 const P = cfg.projectId;
 let me;
 before(async () => {
   await ensureProject();
+  await openBotChannels();
   me = await tokenOwner();
 });
 after(cleanup);
