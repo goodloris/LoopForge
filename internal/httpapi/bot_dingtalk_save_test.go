@@ -50,10 +50,10 @@ func TestDingTalkBotSaveRequiresCorpIdAndVerifiesCredentials(t *testing.T) {
 	if bots, _ := f.s.NotificationBots("platform"); len(bots) != 0 {
 		t.Fatalf("saved after a failed verification: %+v", bots)
 	}
-	auto := base()
-	auto["tenantKey"], auto["writeApproval"] = "ding-corp", "auto"
-	if code, _ := create(auto); code != 400 {
-		t.Fatalf("auto write on DingTalk = %d", code)
+	unknown := base()
+	unknown["tenantKey"], unknown["writeApproval"] = "ding-corp", "everything"
+	if code, _ := create(unknown); code != 400 {
+		t.Fatalf("unknown write mode on DingTalk = %d", code)
 	}
 	badTemplate := base()
 	badTemplate["tenantKey"] = "ding-corp"

@@ -223,10 +223,11 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 			// Web confirmation and tiered execution work on every channel:
 			// drafts run only after the bound user confirms them.
 			bot.WriteApproval = mode
-		case mode == domain.BotWriteAuto && channel == domain.BotChannelWeCom:
+		case mode == domain.BotWriteAuto:
+			// Writes run with the sender's own platform access.
 			bot.WriteApproval = mode
 		default:
-			c.JSON(400, gin.H{"error": "该渠道只支持只读查询、分级确认或网页确认"})
+			c.JSON(400, gin.H{"error": "不支持的执行权限"})
 			return
 		}
 	}
