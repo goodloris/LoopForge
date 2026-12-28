@@ -1084,6 +1084,10 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		if relayNetwork != "" {
 			network = relayNetwork
 		}
+	}
+	// LOOP Git credential relays on a host-process runner advertise
+	// host.docker.internal too, which Linux Docker resolves only with this entry.
+	if network != "none" {
 		args = append(args, "--add-host", "host.docker.internal:host-gateway")
 	}
 	if network != "" {

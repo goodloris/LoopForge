@@ -381,11 +381,33 @@ func TestDockerSandboxUsesRelayNetworkOnlyWhenRequested(t *testing.T) {
 				t.Fatalf("docker create used the wrong network: %s", args)
 			}
 			usesGateway := strings.Contains(args, "\n--add-host\nhost.docker.internal:host-gateway\n")
-			if usesGateway != (tc.conversation || tc.runnerLoginRelay) {
+			if !usesGateway {
 				t.Fatalf("docker create host gateway = %v for %s", usesGateway, tc.name)
 			}
 		})
 	}
+	t.Run("network disabled", func(t *testing.T) {
+		workspace := t.TempDir()
+		cvRInstallFakeDocker(t, workspace)
+		argsFile := filepath.Join(t.TempDir(), "create-args")
+		t.Setenv("CVR_DOCKER_CREATE_ARGS", argsFile)
+		ctx := context.Background()
+		sandbox, err := createDocker(ctx, "network-none", workspace, domain.SandboxProfile{Driver: "docker", NetworkDisabled: true}, SandboxRequirements{PrivateHome: true}, domain.DockerfileDefinition{Content: "FROM scratch"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sandbox.Close(ctx)
+		if err := sandbox.(*dockerSandbox).BindWorkspace(ctx); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(argsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if args := string(data); strings.Contains(args, "--add-host") || !strings.Contains(args, "\n--network\nnone\n") {
+			t.Fatalf("network-disabled sandbox args: %s", args)
+		}
+	})
 }
 
 func TestDockerDiscoveryImagesAndBuildHelpers(t *testing.T) {
