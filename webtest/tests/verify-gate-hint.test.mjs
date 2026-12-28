@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadApp, settle } from '../lib/load-app.mjs';
 
-const DOC = 'https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md#test-command-gate';
+const DOC = 'https://github.com/goodloris/LoopForge/blob/main/docs/deployment.md#test-command-gate';
 
 // #25 follow-up: SOPs gated on .loopool/verify say when the target branch has no such file.
 test('designer and requirement detail warn when .loopool/verify is missing', async (t) => {

@@ -119,7 +119,7 @@ function botCredentialPreparationHTML(bot){
   feishu:lfT('在飞书开放平台创建企业自建应用，添加机器人能力，从「凭证与基础信息」复制 App ID 和 App Secret。','In Feishu Open Platform, create a self-built enterprise app, add the bot capability, and copy its App ID and App Secret from Credentials & Basic Info.'),
   dingtalk:lfT('在钉钉开放平台创建企业内部应用，启用机器人的 Stream 模式，准备 Client ID、Client Secret 和企业 CorpId。','In DingTalk Open Platform, create an internal enterprise app, enable the bot’s Stream mode, and prepare the Client ID, Client Secret, and CorpId.'),
  };
- return `<p class="muted bot-hint">${instructions[botChannel(bot)]} <a href="https://github.com/Tencent/LoopForge/blob/main/docs/im-channels.md" target="_blank" rel="noopener noreferrer">${lfT('查看接入手册','Setup guide')}</a></p>`;
+ return `<p class="muted bot-hint">${instructions[botChannel(bot)]} <a href="https://github.com/goodloris/LoopForge/blob/main/docs/im-channels.md" target="_blank" rel="noopener noreferrer">${lfT('查看接入手册','Setup guide')}</a></p>`;
 }
 // DingTalk: the administrator enters the expected CorpId; it can be
 // corrected until the first matching message locks it.
