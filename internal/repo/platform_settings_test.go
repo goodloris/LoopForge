@@ -2,6 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"reflect"
 	"testing"
 )
 
@@ -15,7 +16,7 @@ func TestPlatformSettingsRoundTrip(t *testing.T) {
 	}
 	defer s.Close()
 
-	if got := s.PlatformSettings(); got != (domain.PlatformSettings{}) {
+	if got := s.PlatformSettings(); !reflect.DeepEqual(got, domain.PlatformSettings{}) {
 		t.Fatalf("unsaved settings = %+v", got)
 	}
 	if err := s.PutPlatformSettings(domain.PlatformSettings{PublicURL: "  https://loopforge.example.com  ", UpdatedBy: " platform-admin "}); err != nil {

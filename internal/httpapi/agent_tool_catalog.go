@@ -213,7 +213,7 @@ func agentflowAssistantWriteToolNames(exec assistantExecMode) []string {
 		if op.ReadOnly || agentflowNoisyTool(op.Name) {
 			continue
 		}
-		if exec.ConfirmDangerous && assistantRiskyToolName(op.Name) {
+		if exec.ConfirmDangerous && assistantConfirmedWrite(op.Name) {
 			continue
 		}
 		names = append(names, op.Name)
@@ -234,7 +234,7 @@ func assistantPlatformToolAllowed(exec assistantExecMode, name string) bool {
 	if !exec.AutoWrite {
 		return false
 	}
-	return !exec.ConfirmDangerous || !assistantRiskyToolName(name)
+	return !exec.ConfirmDangerous || !assistantConfirmedWrite(name)
 }
 
 func agentflowScheduledToolNames() []string {

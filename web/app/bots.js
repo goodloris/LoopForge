@@ -80,7 +80,7 @@ function botRowHTML(bot){
  const id=escapeHTML(bot.id),name=escapeHTML(bot.name),manage=canManageBot(bot),wecom=botChannel(bot)==='wecom';
  const target=wecom||bot.target?botTargetHTML(bot.target):`<span class="bot-target">${botTenantBadge(bot.tenantState)}</span>`;
  const model=globalThis.AgentFlowAssistantModels?.concreteModelId(bot.model)??bot.model;
- const sub=[wecom?'':escapeHTML(botChannelLabel(bot.channel)),escapeHTML(model||''),bot.interactionEnabled?({readonly:'已启用对话（只读）',confirm:'已启用对话（网页确认）'}[botWriteApproval(bot)]||'已启用对话'):''].filter(Boolean).join(' · ');
+ const sub=[wecom?'':escapeHTML(botChannelLabel(bot.channel)),escapeHTML(model||''),bot.interactionEnabled?({readonly:'已启用对话（只读）',tiered:'已启用对话（分级确认）',confirm:'已启用对话（网页确认）'}[botWriteApproval(bot)]||'已启用对话'):''].filter(Boolean).join(' · ');
  return `<tr data-bot-row="${id}"><td><div class="bot-row-main"><span class="bot-glyph">${botIcon('robot')}</span><span class="bot-row-text"><b class="bot-row-name">${name}</b><small class="bot-row-sub">${sub}</small><small class="bot-row-target">${target}</small></span></div></td><td class="bot-col-target">${target}</td><td>${botEnabledBadge(bot.enabled)}</td><td class="bot-col-sub">${botHealthBadge(bot.health)}</td><td class="bot-col-actions"><div class="bot-row-actions"><button type="button" class="hui-icon-btn" data-bot-edit="${id}" aria-label="编辑 ${name}" title="编辑">${botIcon('edit')}</button>${manage?`<button type="button" class="hui-icon-btn is-danger" data-bot-delete="${id}" aria-label="删除 ${name}" title="删除">${botIcon('trash')}</button>`:''}</div></td></tr>`;
 }
 function botListHTML(items){
@@ -115,9 +115,9 @@ function botChannelFieldHTML(bot){
 }
 function botWriteFieldHTML(bot){
  const mode=botWriteApproval(bot);
- // Feishu and DingTalk: writes only through web confirmation.
- if(botChannel(bot)!=='wecom')return `<label>${lfT('执行权限','Permissions')}<select class="select" name="writeApproval"><option value="readonly" ${mode==='readonly'?'selected':''}>${lfT('只读查询（写操作到平台页面完成）','Read-only queries')}</option><option value="confirm" ${mode==='confirm'?'selected':''}>${lfT('网页确认（发送者在平台页面确认后执行）','Confirm on the web (the sender confirms on the platform first)')}</option></select></label>`;
- return `<label>${lfT('执行权限','Permissions')}<select class="select" name="writeApproval"><option value="readonly" ${mode==='readonly'?'selected':''}>${lfT('只读查询（写操作到平台页面完成）','Read-only queries')}</option><option value="confirm" ${mode==='confirm'?'selected':''}>${lfT('网页确认（发送者在平台页面确认后执行）','Confirm on the web (the sender confirms on the platform first)')}</option><option value="auto" ${mode==='auto'?'selected':''}>${lfT('自动执行（沿用发送者权限直接写入）','Run automatically (writes with the sender’s access)')}</option></select></label>`;
+ // Feishu and DingTalk: read-only, tiered, or every write confirmed (no automatic mode).
+ if(botChannel(bot)!=='wecom')return `<label>${lfT('执行权限','Permissions')}<select class="select" name="writeApproval"><option value="readonly" ${mode==='readonly'?'selected':''}>${lfT('只读查询（写操作到平台页面完成）','Read-only queries')}</option><option value="tiered" ${mode==='tiered'?'selected':''}>${lfT('分级确认（常规操作直接执行，审批、删除等先确认）','Tiered (routine writes run at once; approvals, deletions and similar are confirmed first)')}</option><option value="confirm" ${mode==='confirm'?'selected':''}>${lfT('网页确认（发送者在平台页面确认后执行）','Confirm on the web (the sender confirms on the platform first)')}</option></select></label>`;
+ return `<label>${lfT('执行权限','Permissions')}<select class="select" name="writeApproval"><option value="readonly" ${mode==='readonly'?'selected':''}>${lfT('只读查询（写操作到平台页面完成）','Read-only queries')}</option><option value="tiered" ${mode==='tiered'?'selected':''}>${lfT('分级确认（常规操作直接执行，审批、删除等先确认）','Tiered (routine writes run at once; approvals, deletions and similar are confirmed first)')}</option><option value="confirm" ${mode==='confirm'?'selected':''}>${lfT('网页确认（发送者在平台页面确认后执行）','Confirm on the web (the sender confirms on the platform first)')}</option><option value="auto" ${mode==='auto'?'selected':''}>${lfT('自动执行（沿用发送者权限直接写入）','Run automatically (writes with the sender’s access)')}</option></select></label>`;
 }
 function botCredentialPaneHTML(bot,manage){
  const c=botChannelInfo(bot),plaintext=bot.credentialFormat==='plaintext',webhook=botWebhook(bot);

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
@@ -216,12 +217,19 @@ func feishuEvent(ev *larkim.P2MessageReceiveV1) (InboundEvent, bool) {
 	default:
 		out.ChatType = deref(msg.ChatType)
 	}
-	if out.MsgType == "text" {
+	switch out.MsgType {
+	case "text":
 		var content struct {
 			Text string `json:"text"`
 		}
 		if json.Unmarshal([]byte(deref(msg.Content)), &content) == nil {
 			out.Text = content.Text
+		}
+	case "post":
+		// Rich text is handled as its text; a post with no text (only
+		// images, say) stays a post and gets the unsupported notice.
+		if text := feishuPostText(deref(msg.Content)); text != "" {
+			out.MsgType, out.Text = "text", text
 		}
 	}
 	// Group messages count only when they @ a bot (without the "all group
@@ -247,6 +255,71 @@ func feishuEvent(ev *larkim.P2MessageReceiveV1) (InboundEvent, bool) {
 	// A reply (quote) of an earlier message, e.g. a clarification card.
 	out.ParentID = deref(msg.ParentId)
 	return out, true
+}
+
+// feishuPostText flattens rich text (post) content to plain text: the
+// title, then one line per paragraph. Mentions keep their @_user_N key so
+// they are removed like in text messages; images and media are dropped.
+// Events carry {"title","content"}; older ones wrap it in a locale key.
+func feishuPostText(raw string) string {
+	type element struct {
+		Tag    string `json:"tag"`
+		Text   string `json:"text"`
+		Href   string `json:"href"`
+		UserID string `json:"user_id"`
+	}
+	type post struct {
+		Title   string      `json:"title"`
+		Content [][]element `json:"content"`
+	}
+	var body post
+	if json.Unmarshal([]byte(raw), &body) != nil {
+		return ""
+	}
+	if body.Title == "" && body.Content == nil {
+		var locales map[string]post
+		if json.Unmarshal([]byte(raw), &locales) != nil {
+			return ""
+		}
+		for _, key := range []string{"zh_cn", "en_us", "ja_jp"} {
+			if p, ok := locales[key]; ok {
+				body = p
+				break
+			}
+		}
+		if body.Content == nil {
+			for _, p := range locales {
+				body = p
+				break
+			}
+		}
+	}
+	var lines []string
+	if t := strings.TrimSpace(body.Title); t != "" {
+		lines = append(lines, t)
+	}
+	for _, paragraph := range body.Content {
+		var b strings.Builder
+		for _, e := range paragraph {
+			switch e.Tag {
+			case "text", "md", "code_block":
+				b.WriteString(e.Text)
+			case "a":
+				b.WriteString(e.Text)
+				if e.Href != "" && e.Href != e.Text {
+					b.WriteString(" (" + e.Href + ")")
+				}
+			case "at":
+				b.WriteString(e.UserID)
+			case "emotion":
+				// Emoji reactions carry no text worth passing on.
+			}
+		}
+		if line := strings.TrimRight(b.String(), " "); strings.TrimSpace(line) != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // feishuMentionTypesKnown reports whether the event carries mentioned_type
@@ -336,6 +409,10 @@ type feishuConn struct {
 	done      chan struct{}
 	err       error
 	closeOnce sync.Once
+	// streams holds the streaming card of each chat turn (interaction ID);
+	// cardkitOff stops streaming after CardKit refused this app.
+	streams    sync.Map
+	cardkitOff atomic.Bool
 }
 
 func (c *feishuConn) Done() <-chan struct{} { return c.done }
@@ -355,6 +432,23 @@ func (c *feishuConn) Close() error {
 func (c *feishuConn) Reply(ctx context.Context, msg OutboundMessage) SendResult {
 	if msg.Route.MessageID == "" {
 		return SendResult{Outcome: Rejected, Code: "route_missing", SafeDetail: "缺少飞书原消息标识，无法在原会话回复"}
+	}
+	if msg.Action == "" {
+		// A streamed chat turn ends in its card. A reply that needs a
+		// button card (write confirmation, clarification) closes the
+		// stream with a pointer and sends the card below it.
+		final := msg.Text
+		if msg.Card != nil {
+			final = "请在下方卡片中查看和确认。"
+		}
+		res, ok := c.finishStream(ctx, msg.InteractionID, final)
+		if ok && msg.Card == nil {
+			c.dropStream(msg.InteractionID)
+			return res
+		}
+		if ok {
+			c.dropStream(msg.InteractionID)
+		}
 	}
 	msgType, content := "text", []byte(nil)
 	if msg.Card != nil {

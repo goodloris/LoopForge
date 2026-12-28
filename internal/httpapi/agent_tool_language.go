@@ -38,6 +38,8 @@ func localizeSessionTool(s *AgentToolSession, tool agentToolDescriptor) agentToo
 			tool.Description = "Call platform write tools directly for AI approval. Report the actual decision in text. This terminal tool is reserved for drafts requiring user confirmation."
 		case s.ExecMode.AutoWrite && !s.ExecMode.ConfirmDangerous:
 			tool.Description = "Call authorized writes directly in full access mode and report the results in text. Do not submit a draft."
+		case s.ExecMode.AutoWrite:
+			tool.Description = "Call routine writes directly. Put only writes the platform blocks for confirmation (approve, reject, retry, delete, publish and similar) into one draft with complete parameters. Report actual results and the pending action."
 		default:
 			tool.Description = "Submit one pending write draft with complete parameters. Check dependencies before deletion and explain what the draft will do. It executes only after confirmation."
 		}

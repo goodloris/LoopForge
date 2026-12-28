@@ -59,6 +59,19 @@ func assistantRiskyToolName(tool string) bool {
 	return assistantRiskyToolPattern.MatchString(tool)
 }
 
+// assistantConfirmedWrite lists the writes ConfirmDangerous (the tiered Bot
+// mode) keeps for the sender's confirmation: the risky ones, except starting
+// a LOOP, which runs at once, plus approving a waiting run.
+func assistantConfirmedWrite(tool string) bool {
+	switch tool = strings.TrimSpace(tool); tool {
+	case "issues_dispatch", "runs_start":
+		return false
+	case "runs_approve":
+		return true
+	}
+	return assistantRiskyToolName(tool)
+}
+
 // assistantDraftRisky retains the legacy tool-name classification. Assisted
 // approval uses the independent reviewer instead.
 func assistantDraftRisky(d assistantDraft) bool {

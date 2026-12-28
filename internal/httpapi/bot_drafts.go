@@ -637,7 +637,7 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 		return current, reason, nil
 	}
 	bot, err := h.repo.NotificationBot(draft.ConfigID)
-	if err != nil || !bot.Enabled || !bot.InteractionEnabled || bot.EffectiveWriteApproval() != domain.BotWriteConfirm {
+	if err != nil || !bot.Enabled || !bot.InteractionEnabled || !bot.ConfirmsDrafts() {
 		return invalidate("机器人已停用、删除或不再使用网页确认")
 	}
 	binding, err := h.repo.BotUserBinding(bot.IdentityScope(), draft.SenderID)

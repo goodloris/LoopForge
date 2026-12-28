@@ -132,9 +132,15 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	}
 	readOnly := bot.EffectiveWriteApproval() == domain.BotWriteReadOnly
 	confirmWrites := bot.EffectiveWriteApproval() == domain.BotWriteConfirm
+	tiered := bot.EffectiveWriteApproval() == domain.BotWriteTiered
 	execMode, approval := assistantExecModeForApproval(AssistantApprovalAuto), AssistantApprovalAuto
 	if readOnly {
 		execMode, approval = assistantReadOnlyExecMode(), AssistantApprovalConfirm
+	} else if tiered {
+		// Routine writes run in this turn; the gateway turns the rest into
+		// drafts the sender confirms, like web confirmation.
+		execMode, approval = assistantExecMode{AutoWrite: true, ConfirmDangerous: true}, AssistantApprovalConfirm
+		ctx = withBotStartOrigin(ctx, domain.BotChatOrigin{ConfigID: bot.ID, ProjectID: bot.ProjectID, ConversationID: conv.ID, ChatType: conv.ChatType, ChatID: conv.ChatID, SenderID: item.SenderID, UserID: user.ID})
 	} else if confirmWrites {
 		// Writes are blocked in the gateway and come back as drafts that
 		// the bound user confirms on the platform page.
@@ -157,6 +163,9 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	if confirmWrites {
 		policy = "当前 Bot 为网页确认模式：查询直接完成；需要修改平台数据时提交操作草稿，不要声称已经完成。平台会把操作摘要和确认链接发给用户，用户在平台页面确认后才执行。用自然语言说明将要做什么。创建需求时：用户点名了 LOOP，先用 workflows_list 查到它，把 workflowId 写进 issues_save；用户点名了代码仓库，先用 repositories_list 查到它，把 repositoryIds 写进 issues_save；没有点名就不填，平台按项目默认 LOOP 和默认仓库绑定，用户可以在确认卡片或确认页更换仓库和 LOOP 并选择创建后立即启动，不要为新需求另外提交 issues_dispatch。启动已有需求用 issues_dispatch；审批、退回等待中的运行用 runs_approve、runs_reject。回复面向聊天用户：不要提工具名、字段名或 workflowId 之类的内部参数，也不要复述确认链接，平台会附上操作清单和确认入口。"
 	}
+	if tiered {
+		policy = "当前 Bot 为分级确认模式：查询、创建或修改需求、启动 LOOP（issues_dispatch、runs_start）直接调用工具完成，完成后用自然语言说明实际结果。审批、驳回、重试、删除、发布等操作会被平台拦截：把它放入操作草稿，不要声称已经完成，平台会给发送者发确认卡片或确认链接。回复面向聊天用户：不要提工具名、字段名或内部参数。"
+	}
 	if readOnly {
 		policy = "当前 Bot 为只读模式：只使用只读工具查询项目状态、LOOP 进度和待办；不要尝试修改平台数据或外部系统。用户要求修改时，说明需要到平台页面操作。用自然语言回答。"
 	}
@@ -165,6 +174,9 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		policy = "Carry out clearly authorized operations, ask about ambiguous targets, and report results in English."
 		if confirmWrites {
 			policy = "This Bot uses web confirmation. Read freely, but submit a draft for a write. For a new requirement, include the requested workflowId and repositoryIds after querying their actual values. If unspecified, leave them for the project defaults and let users edit or run from the confirmation page. Use issues_dispatch only for an existing requirement. Use runs_approve or runs_reject for a waiting run. Summarize the planned action in English and let the platform provide the confirmation link."
+		}
+		if tiered {
+			policy = "This Bot uses tiered confirmation. Query, create or edit requirements and start LOOPs (issues_dispatch, runs_start) directly, then report the actual result. Approving, rejecting, retrying, deleting, publishing and similar writes are blocked: put them in a draft and let the platform send the confirmation. Reply in English without tool or field names."
 		}
 		if readOnly {
 			policy = "This Bot is read-only. Use read-only tools for project status, LOOP progress and pending work. For requested changes, direct the user to the platform."
@@ -177,6 +189,9 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		engine, _ := assistantModelEngine(model)
 		resume := false
 		tracker := &botNativeTracker{store: h.repo, in: repo.BotNativeSession{ConfigID: bot.ID, ProjectID: bot.ProjectID, UserID: user.ID, ConversationID: conv.ID, BotSessionID: conv.SessionID, InteractionID: item.ID, Engine: engine, RequestedSessionID: cliSessionID, StorageScope: "assistant-cli-home"}}
+		// The answer streamed so far, across terminal retries; channels
+		// that stream text show it until the stored reply replaces it.
+		var answer string
 		generate = func(callCtx context.Context, prompt string, u domain.User) (string, error) {
 			if err := tracker.start(); err != nil {
 				return "", err
@@ -193,6 +208,11 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 					}
 				case "status", "thinking":
 					botinteraction.ReportProgress(callCtx, lang.Text("正在分析你的请求", "Reviewing your request"))
+				case "answer":
+					if appendStreamText(&answer, ev) && !assistantProtocolJSONPresent(answer) {
+						botinteraction.ReportAnswer(callCtx, redactAssistantSecrets(answer, u))
+						botinteraction.ReportProgress(callCtx, lang.Text("正在生成回复", "Writing the reply"))
+					}
 				}
 			})
 			tracker.finish(callCtx, nativeID, err)
@@ -227,7 +247,7 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 				reply.Message = strings.TrimSpace(reply.Message) + lang.Text("\n当前 Bot 为只读模式，修改操作没有执行。请在平台页面确认并完成操作。", "\nThis Bot is read-only. To make the change, open the platform and confirm it there.")
 				reply.Drafts = nil
 			}
-			if len(reply.Drafts) > 0 && confirmWrites {
+			if len(reply.Drafts) > 0 && (confirmWrites || tiered) {
 				reply.Message = strings.TrimSpace(reply.Message) + h.confirmBotDrafts(ctx, bot, user, item, reply.Drafts)
 				reply.Drafts = nil
 			}
