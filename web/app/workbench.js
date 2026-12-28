@@ -2717,7 +2717,7 @@ function renderAvailablePlatformRelease(popover) {
     const label = lfT('新版本可用', 'Update available');
     notice.innerHTML = `<strong data-i18n-data>${escapeHTML(label)} · ${escapeHTML(release.version)}${release.date ? ` · ${escapeHTML(release.date)}` : ''}</strong><div>
       <a href="${escapeHTML(release.url)}" target="_blank" rel="noopener noreferrer" data-i18n-data>${lfT('发布说明', 'Release notes')}</a>
-      <a href="https://github.com/Tencent/LoopForge/blob/${encodeURIComponent(release.version)}/docs/deployment.md#container-installation" target="_blank" rel="noopener noreferrer" data-i18n-data>${lfT('升级方式', 'Upgrade instructions')}</a>
+      <a href="https://github.com/goodloris/LoopForge/blob/${encodeURIComponent(release.version)}/docs/deployment.md#container-installation" target="_blank" rel="noopener noreferrer" data-i18n-data>${lfT('升级方式', 'Upgrade instructions')}</a>
     </div>`;
     notice.hidden = false;
     const badge = $('#userBadge');

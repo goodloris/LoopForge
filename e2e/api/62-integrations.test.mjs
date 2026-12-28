@@ -5,13 +5,14 @@
 // bindings. Nothing in this file contacts WeCom.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { api, get, post, put, del, list, track, cleanup, ensureProject, tokenOwner, browserSession } from '../lib/api.mjs';
+import { api, get, post, put, del, list, track, cleanup, ensureProject, tokenOwner, browserSession, openBotChannels } from '../lib/api.mjs';
 import { cfg, uid } from '../lib/env.mjs';
 
 const P = cfg.projectId;
 let me;
 before(async () => {
   await ensureProject();
+  await openBotChannels();
   me = await tokenOwner();
 });
 after(cleanup);

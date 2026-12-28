@@ -20,6 +20,17 @@ func ReportProgress(ctx context.Context, status string) {
 	}
 }
 
+type answerKey struct{}
+
+// ReportAnswer publishes the answer text generated so far (redacted, the
+// whole text each time). Channels that stream intermediate text (Feishu
+// cards) show it; the stored final reply replaces it when the turn ends.
+func ReportAnswer(ctx context.Context, text string) {
+	if publish, ok := ctx.Value(answerKey{}).(func(string)); ok {
+		publish(text)
+	}
+}
+
 type responseStream struct {
 	mu       sync.Mutex
 	started  bool

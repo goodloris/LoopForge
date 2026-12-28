@@ -258,7 +258,7 @@ function workflowNeedsPublish(wf=state.workflow){
 // Built-in code LOOPs gate 测试验证 on .loopool/verify from each repository's target
 // branch; without it the verdict is the Agent's. The server checks the branches
 // (GET /api/workflows/:id/verify-gate) and answers unknown when it cannot tell.
-const VERIFY_GATE_DOC='https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md#test-command-gate';
+const VERIFY_GATE_DOC='https://github.com/goodloris/LoopForge/blob/main/docs/deployment.md#test-command-gate';
 const verifyGateCache=new Map();
 function loadVerifyGate(workflowId,{issueId='',projectId=''}={}){
   const key=`${workflowId}|${issueId}|${projectId}`,hit=verifyGateCache.get(key);

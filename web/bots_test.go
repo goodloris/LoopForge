@@ -75,7 +75,16 @@ ctx.state={authRequired:false};
 
 const guide=ctx.botListHTML([]);
 assert.match(guide,/class="bot-guide"/);assert.ok(!guide.includes('<table'));
-assert.match(guide,/① 填写凭据/);assert.match(guide,/② 选择接收会话/);assert.match(guide,/③ 发送测试/);
+assert.match(guide,/让任务进展抵达飞书</);assert.match(guide,/① 填写凭据/);assert.match(guide,/App ID 与 App Secret/);assert.match(guide,/② 企业确认/);assert.match(guide,/③ 通知接收人/);
+assert.ok(!guide.includes('企业微信'),'only Feishu is on by default');
+assert.match(ctx.botChannelFieldHTML({}),/type="hidden" name="channel" value="feishu"/,'a single open channel needs no picker');
+ctx.state.data={botChannels:['dingtalk','wecom']};
+const wecomGuide=ctx.botListHTML([]);
+assert.match(wecomGuide,/让任务进展抵达钉钉、企业微信</);assert.match(wecomGuide,/② 企业确认/);
+const picker=ctx.botChannelFieldHTML({});assert.match(picker,/value="dingtalk"/);assert.match(picker,/value="wecom"/);assert.ok(!picker.includes('value="feishu"'),'closed channels are not offered');
+ctx.state.data={botChannels:['wecom']};
+assert.match(ctx.botListHTML([]),/② 选择接收会话/);
+ctx.state.data=undefined;
 assert.match(guide,/data-bot-new >/);assert.match(guide,/开始添加/);assert.match(guide,/当前项目：AgentFlow/);
 assert.equal((guide.match(/button primary/g)||[]).length,1,'the guide holds the only solid button');
 

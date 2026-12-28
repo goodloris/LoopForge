@@ -3,6 +3,8 @@ package httpapi
 import (
 	"net/http"
 
+	"agentflow/internal/domain"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -13,14 +15,16 @@ type platformFeaturesView struct {
 	// EvolutionWorkbenchVisible shows the RSI workbench in the web UI.
 	EvolutionWorkbenchVisible bool `json:"evolutionWorkbenchVisible"`
 	// ChannelsVisible shows 通道管理 (Bot channels) in the web UI.
-	ChannelsVisible bool   `json:"channelsVisible"`
-	UpdatedBy       string `json:"updatedBy,omitempty"`
-	UpdatedAt       string `json:"updatedAt,omitempty"`
+	ChannelsVisible bool `json:"channelsVisible"`
+	// BotChannels are the channels a new Bot may use (Feishu by default).
+	BotChannels []string `json:"botChannels"`
+	UpdatedBy   string   `json:"updatedBy,omitempty"`
+	UpdatedAt   string   `json:"updatedAt,omitempty"`
 }
 
 func (h *platformSettingsHandlers) featuresView() platformFeaturesView {
 	settings := h.repo.PlatformSettings()
-	out := platformFeaturesView{EvolutionWorkbenchVisible: settings.EvolutionWorkbenchVisible, ChannelsVisible: settings.ChannelsVisible, UpdatedBy: settings.UpdatedBy}
+	out := platformFeaturesView{EvolutionWorkbenchVisible: settings.EvolutionWorkbenchVisible, ChannelsVisible: settings.ChannelsVisible, BotChannels: settings.EnabledBotChannels(), UpdatedBy: settings.UpdatedBy}
 	if !settings.UpdatedAt.IsZero() {
 		out.UpdatedAt = settings.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z")
 	}
@@ -48,8 +52,9 @@ func (h *platformSettingsHandlers) saveFeatures(c *gin.Context) {
 		return
 	}
 	var input struct {
-		EvolutionWorkbenchVisible *bool `json:"evolutionWorkbenchVisible"`
-		ChannelsVisible           *bool `json:"channelsVisible"`
+		EvolutionWorkbenchVisible *bool     `json:"evolutionWorkbenchVisible"`
+		ChannelsVisible           *bool     `json:"channelsVisible"`
+		BotChannels               *[]string `json:"botChannels"`
 	}
 	if !decodeLimit(c, &input, 4<<10) {
 		return
@@ -60,6 +65,14 @@ func (h *platformSettingsHandlers) saveFeatures(c *gin.Context) {
 	}
 	if input.ChannelsVisible != nil {
 		settings.ChannelsVisible = *input.ChannelsVisible
+	}
+	if input.BotChannels != nil {
+		channels, err := domain.NormalizeBotChannels(*input.BotChannels)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		settings.BotChannels = channels
 	}
 	settings.UpdatedBy = ""
 	if user, ok := h.requestUser(c.Request, true); ok {

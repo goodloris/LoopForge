@@ -190,6 +190,9 @@ export function sampleBootstrap() {
     // 平台管理 → 功能开关 is off on a fresh platform; the evolution suites
     // exercise the workbench, so the fixture platform has it turned on.
     evolutionWorkbenchVisible: true,
+    // A fresh platform opens only Feishu; the bot suites exercise every
+    // channel, so the fixture platform opens them all.
+    botChannels: ['wecom', 'wecom_webhook', 'feishu', 'dingtalk'],
   };
 }
 

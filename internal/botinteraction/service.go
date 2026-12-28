@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -360,6 +361,9 @@ func (s *Service) process(ctx context.Context, bot domain.NotificationBot, lease
 			}
 			out := OutboundMessage{InteractionID: sending.ID, Action: sending.Action, ChatID: conv.ChatID, ChatType: conv.ChatType, Text: sending.Reply, SendKey: sending.SendKey, Route: s.replyRoute(sending), Card: card}
 			res := conn.Reply(ctx, out)
+			if res.Outcome == Delivered && current.ChannelKind() == domain.BotChannelFeishu {
+				s.refreshDraftCard(ctx, conn, sending)
+			}
 			if res.Outcome == Delivered && current.ChannelKind() == domain.BotChannelWeCom && sending.Action == "" {
 				// WeCom replies stream text; a write confirmation or an
 				// "is this an answer?" question follows as a card.
@@ -375,6 +379,19 @@ func (s *Service) process(ctx context.Context, bot domain.NotificationBot, lease
 			return err
 		}
 	}
+}
+
+// DefaultTurnTimeout bounds one chat reply. It stays below the ten minutes
+// after which Feishu closes a streaming card.
+const DefaultTurnTimeout = 8 * time.Minute
+
+// TurnTimeout reads AGENTFLOW_BOT_TURN_TIMEOUT_MINUTES (1–30). Invalid or
+// absent values use DefaultTurnTimeout.
+func TurnTimeout() time.Duration {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("AGENTFLOW_BOT_TURN_TIMEOUT_MINUTES"))); err == nil && n >= 1 && n <= 30 {
+		return time.Duration(n) * time.Minute
+	}
+	return DefaultTurnTimeout
 }
 
 // runTurn executes a claimed running item and stores its reply.
@@ -396,7 +413,7 @@ func (s *Service) runTurn(ctx context.Context, bot domain.NotificationBot, item 
 	} else if item.Content == unsupportedMessageText {
 		reply = item.Content
 	} else {
-		turnCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		turnCtx, cancel := context.WithTimeout(ctx, TurnTimeout())
 		var stopProgress func()
 		if progress, ok := conn.(progressConn); ok && item.Action == "" {
 			turnCtx, stopProgress = progress.progressTurn(turnCtx, *item)

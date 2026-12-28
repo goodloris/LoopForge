@@ -29,7 +29,7 @@ import (
 
 var (
 	botDraftResources = map[string]string{"issues": "需求", "workflows": "LOOP", "agents": "角色", "projects": "项目", "rules": "规则", "skills": "技能", "schedule_jobs": "定时任务", "runs": "运行", "assistant_tasks": "AI 助手任务", "sandboxes": "沙箱", "dockerfiles": "Dockerfile", "environments": "环境安装脚本", "business_domains": "业务领域", "repositories": "仓库"}
-	botDraftVerbs     = map[string]string{"save": "保存", "delete": "删除", "dispatch": "派发", "start": "启动", "cancel": "取消", "reject": "退回", "run": "运行", "restore": "恢复", "pass": "通过", "retry": "重试", "pause": "暂停", "resume": "继续", "reopen": "重新打开", "publish": "发布", "clone": "复制"}
+	botDraftVerbs     = map[string]string{"save": "保存", "delete": "删除", "dispatch": "派发", "start": "启动", "cancel": "取消", "reject": "退回", "run": "运行", "restore": "恢复", "pass": "通过", "approve": "审批通过", "retry": "重试", "pause": "暂停", "resume": "继续", "reopen": "重新打开", "publish": "发布", "clone": "复制"}
 )
 
 // botDraftLabel names a platform write in Chinese ("保存需求"), falling back
@@ -592,9 +592,13 @@ func (h *assistantHandlers) botDraft(c *gin.Context) {
 		return
 	}
 	if strings.HasSuffix(c.Request.URL.Path, "/cancel") {
-		if err := h.repo.CancelBotPendingDraft(id, user.ID, "用户在平台页面取消", now); err != nil && !errors.Is(err, repo.ErrBotDraftNotPending) {
+		err := h.repo.CancelBotPendingDraft(id, user.ID, "用户在平台页面取消", now)
+		if err != nil && !errors.Is(err, repo.ErrBotDraftNotPending) {
 			respond(c, err)
 			return
+		}
+		if err == nil {
+			h.botDraftSettledOnPage(id)
 		}
 		draft, _ = h.repo.BotPendingDraft(id, now)
 		c.JSON(200, h.botDraftView(draft))
@@ -612,6 +616,9 @@ func (h *assistantHandlers) botDraft(c *gin.Context) {
 		return
 	}
 	current, invalid, err := h.executeBotDraft(c.Request.Context(), user, draft, req.Choices, nil)
+	if err == nil {
+		h.botDraftSettledOnPage(id)
+	}
 	switch {
 	case err != nil:
 		respond(c, err)
@@ -619,6 +626,14 @@ func (h *assistantHandlers) botDraft(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "操作已失效：" + invalid, "code": "draft_invalidated", "draft": h.botDraftView(current)})
 	default:
 		c.JSON(200, h.botDraftView(current))
+	}
+}
+
+// botDraftSettledOnPage answers in the chat, under the confirmation card,
+// that the draft was settled on the platform page.
+func (h *assistantHandlers) botDraftSettledOnPage(id string) {
+	if h.notifications != nil && h.notifications.service != nil && h.notifications.service.Interactions != nil {
+		h.notifications.service.Interactions.DraftSettledOnPage(id)
 	}
 }
 
@@ -637,7 +652,7 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 		return current, reason, nil
 	}
 	bot, err := h.repo.NotificationBot(draft.ConfigID)
-	if err != nil || !bot.Enabled || !bot.InteractionEnabled || bot.EffectiveWriteApproval() != domain.BotWriteConfirm {
+	if err != nil || !bot.Enabled || !bot.InteractionEnabled || !bot.ConfirmsDrafts() {
 		return invalidate("机器人已停用、删除或不再使用网页确认")
 	}
 	binding, err := h.repo.BotUserBinding(bot.IdentityScope(), draft.SenderID)

@@ -3,10 +3,11 @@
 // viewer or member is offered on the bot page. Fixtures are created through the
 // API and removed afterwards; nothing here calls a model or WeCom.
 import { test, expect, watchErrors, openView, openPageAs } from './fixtures.mjs';
-import { api, get, post, put, del, list, track, cleanup, tokenOwner, tokenBSkip, asB, withProjectMember } from '../lib/api.mjs';
+import { api, get, post, put, del, list, track, cleanup, tokenOwner, tokenBSkip, asB, withProjectMember, openBotChannels } from '../lib/api.mjs';
 import { cfg, uid } from '../lib/env.mjs';
 
 const P = cfg.projectId;
+test.beforeAll(openBotChannels);
 test.afterAll(cleanup);
 
 const stamp = () => `${cfg.runTag}-${Date.now() % 100000}`;

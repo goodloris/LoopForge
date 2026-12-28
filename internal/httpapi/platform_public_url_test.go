@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -138,7 +139,7 @@ func TestPublicURLRejectsUnusableAddresses(t *testing.T) {
 			t.Errorf("%s (%q) = %d %q", name, value, code, failure)
 		}
 	}
-	if stored := s.PlatformSettings(); stored != previous {
+	if stored := s.PlatformSettings(); !reflect.DeepEqual(stored, previous) {
 		t.Fatalf("invalid address changed stored settings: got %+v, want %+v", stored, previous)
 	}
 }

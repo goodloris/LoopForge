@@ -213,14 +213,15 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	}
 	if req.WriteApproval != nil {
 		switch mode := strings.TrimSpace(*req.WriteApproval); {
-		case mode == domain.BotWriteReadOnly, mode == domain.BotWriteConfirm:
-			// Web confirmation works on every channel: drafts run only
-			// after the bound user confirms them on the platform page.
+		case mode == domain.BotWriteReadOnly, mode == domain.BotWriteConfirm, mode == domain.BotWriteTiered:
+			// Web confirmation and tiered execution work on every channel:
+			// drafts run only after the bound user confirms them.
 			bot.WriteApproval = mode
-		case mode == domain.BotWriteAuto && channel == domain.BotChannelWeCom:
+		case mode == domain.BotWriteAuto:
+			// Writes run with the sender's own platform access.
 			bot.WriteApproval = mode
 		default:
-			c.JSON(400, gin.H{"error": "该渠道只支持只读查询或网页确认"})
+			c.JSON(400, gin.H{"error": "不支持的执行权限"})
 			return
 		}
 	}
@@ -280,6 +281,13 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		bot.Model = domain.DefaultNotificationReportModel
 	}
 	if !h.access(c, bot.ProjectID, true) {
+		return
+	}
+	// 平台管理 → 功能开关 decides which channels a new Bot may use; Bots
+	// created before a channel was turned off stay editable. Checked after
+	// project access so callers without access learn nothing about it.
+	if old == nil && !h.repo.PlatformSettings().BotChannelEnabled(channel) {
+		c.JSON(409, gin.H{"error": "平台未打开该渠道，请平台管理员在“平台管理 → 功能开关”中打开", "code": "channel_disabled"})
 		return
 	}
 	if old == nil {

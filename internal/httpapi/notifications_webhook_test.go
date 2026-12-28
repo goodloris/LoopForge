@@ -38,6 +38,7 @@ func TestWeComWebhookBotAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	enableAllBotChannels(t, s)
 	if err = s.PutProject(domain.Project{ID: "p", Name: "测试项目"}); err != nil {
 		t.Fatal(err)
 	}

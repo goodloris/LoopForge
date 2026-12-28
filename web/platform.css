@@ -1699,6 +1699,8 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
 .platform-input-wrap .button.small{flex:none;padding:4px 9px;font-size:12px}
 .platform-check{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--text);cursor:pointer;white-space:nowrap}
 .platform-check input{margin:0;accent-color:var(--blue)}
+.platform-check-group{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0;padding:0;border:0;min-width:0}
+.platform-check-group legend{width:100%;padding:0;margin-bottom:6px;font-size:13px;font-weight:600;color:var(--text)}
 .platform-account-search{max-width:320px}
 .platform-account-list{max-height:560px;overflow:auto;padding-right:2px}
 .platform-account-row .platform-admin-meta{flex-wrap:wrap;gap:6px}

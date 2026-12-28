@@ -273,7 +273,9 @@ func feishuCardJSON(c *PushCard) []byte {
 		template = "blue"
 	}
 	card := map[string]any{
-		"config":   map[string]any{"wide_screen_mode": true},
+		// update_multi lets the platform edit the sent card later (a write
+		// confirmed on the platform page loses its buttons).
+		"config":   map[string]any{"wide_screen_mode": true, "update_multi": true},
 		"header":   map[string]any{"template": template, "title": plain(c.headerTitle())},
 		"elements": elements,
 	}

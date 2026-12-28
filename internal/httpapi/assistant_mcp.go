@@ -128,8 +128,8 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 		if !mode.AutoWrite {
 			return "", fmt.Errorf("%s 是写入工具，请放入 drafts 供用户确认后再执行", op.Name)
 		}
-		if mode.ConfirmDangerous && assistantRiskyToolName(op.Name) {
-			return "", fmt.Errorf("%s 是危险写入工具（删除/发布/派发/启动类），当前审批模式下需要用户确认：请把它连同完整参数放入 drafts 供用户确认后执行", op.Name)
+		if mode.ConfirmDangerous && assistantConfirmedWrite(op.Name) {
+			return "", fmt.Errorf("%s 需要用户确认（审批、驳回、重试、删除、发布等）：请把它连同完整参数放入 drafts 供用户确认后执行", op.Name)
 		}
 		if mode.DeferSOP && assistantDeferredSOPTool(op.Name) {
 			return "", fmt.Errorf("%s 由平台定时任务在提示词执行结束后进行，本轮已跳过", op.Name)

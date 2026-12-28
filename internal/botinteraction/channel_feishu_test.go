@@ -350,3 +350,42 @@ func TestFeishuGroupMentionMapping(t *testing.T) {
 		t.Fatal("mention without type not counted")
 	}
 }
+
+// Rich text (post) is handled as its text: title and paragraphs as lines,
+// links with their address, mentions removed like in text messages. A post
+// with only images keeps its type and gets the unsupported notice.
+func TestFeishuPostEventMapping(t *testing.T) {
+	post := `{"title":"上线计划","content":[[{"tag":"at","user_id":"@_user_1","user_name":"机器人"},{"tag":"text","text":" 帮我看下 "},{"tag":"a","text":"LOOP-7","href":"https://lf.example.com/issues/7"}],[{"tag":"img","image_key":"img_1"}],[{"tag":"text","text":"今天能发吗？"}]]}`
+	b, _ := json.Marshal(map[string]any{
+		"schema": "2.0",
+		"header": map[string]any{"event_id": "evt-p", "event_type": "im.message.receive_v1", "app_id": "cli_app", "tenant_key": "t"},
+		"event": map[string]any{
+			"sender":  map[string]any{"sender_id": map[string]any{"open_id": "ou_sender"}},
+			"message": map[string]any{"message_id": "om_p", "chat_id": "oc_chat", "chat_type": "group", "message_type": "post", "content": post, "mentions": []map[string]any{{"key": "@_user_1", "name": "机器人", "mentioned_type": "bot"}}},
+		},
+	})
+	var ev larkim.P2MessageReceiveV1
+	if err := json.Unmarshal(b, &ev); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := feishuEvent(&ev)
+	want := "上线计划\n 帮我看下 LOOP-7 (https://lf.example.com/issues/7)\n今天能发吗？"
+	if !ok || got.MsgType != "text" || got.Text != strings.TrimSpace(want) || !got.Mentioned {
+		t.Fatalf("post = %q %+v", got.Text, got)
+	}
+	if text := feishuPostText(`{"zh_cn":{"title":"","content":[[{"tag":"text","text":"旧格式"}]]}}`); text != "旧格式" {
+		t.Fatalf("locale-wrapped post = %q", text)
+	}
+	if text := feishuPostText(`{"title":"","content":[[{"tag":"img","image_key":"img_1"}]]}`); text != "" {
+		t.Fatalf("image-only post = %q", text)
+	}
+}
+
+func TestTurnTimeout(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": DefaultTurnTimeout, "abc": DefaultTurnTimeout, "0": DefaultTurnTimeout, "31": DefaultTurnTimeout, "3": 3 * time.Minute} {
+		t.Setenv("AGENTFLOW_BOT_TURN_TIMEOUT_MINUTES", value)
+		if got := TurnTimeout(); got != want {
+			t.Errorf("%q = %v, want %v", value, got, want)
+		}
+	}
+}

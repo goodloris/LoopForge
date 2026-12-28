@@ -109,6 +109,10 @@ const (
 	// BotWriteConfirm (WeCom, stage G): write drafts are confirmed by the
 	// bound user on the platform page before they run.
 	BotWriteConfirm = "confirm"
+	// BotWriteTiered runs routine writes (saving requirements, starting
+	// LOOPs) at once and confirms the consequential ones (approving,
+	// rejecting, retrying, deleting, publishing…) like BotWriteConfirm.
+	BotWriteTiered = "tiered"
 
 	BotTenantAwaiting = "awaiting_confirmation"
 	BotTenantLocked   = "locked"
@@ -160,11 +164,18 @@ func (b NotificationBot) LeaseKey() string {
 	return b.ReceiveSlot()
 }
 
+// ConfirmsDrafts reports whether some writes wait for the sender's
+// confirmation (confirmation cards or links): web confirmation and tiered.
+func (b NotificationBot) ConfirmsDrafts() bool {
+	mode := b.EffectiveWriteApproval()
+	return mode == BotWriteConfirm || mode == BotWriteTiered
+}
+
 // EffectiveWriteApproval maps legacy WeCom records without the field to the
 // automatic execution they always had.
 func (b NotificationBot) EffectiveWriteApproval() string {
 	switch b.WriteApproval {
-	case BotWriteReadOnly, BotWriteAuto, BotWriteConfirm:
+	case BotWriteReadOnly, BotWriteAuto, BotWriteConfirm, BotWriteTiered:
 		return b.WriteApproval
 	}
 	if b.ChannelKind() == BotChannelWeCom {

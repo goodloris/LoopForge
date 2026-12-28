@@ -32,6 +32,7 @@ func TestNotificationBotAPIAuthBindingAndSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	enableAllBotChannels(t, s)
 	users := map[string]domain.User{}
 	for _, name := range []string{"owner", "member", "viewer", "outsider"} {
 		if err = s.PutUser(domain.User{LoginName: name}); err != nil {

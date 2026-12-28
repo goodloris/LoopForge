@@ -12,6 +12,11 @@ const BOT_TENANT={awaiting_confirmation:['企业待确认','warn'],locked:['企�
 function botChannel(bot){return BOT_CHANNELS[bot?.channel]?bot.channel:'wecom'}
 function botChannelLabel(id){const c=BOT_CHANNELS[id]||BOT_CHANNELS.wecom;return lfT(c.name,{wecom:'WeCom',wecom_webhook:'WeCom group webhook',feishu:'Feishu',dingtalk:'DingTalk'}[BOT_CHANNELS[id]?id:'wecom'])}
 function botChannelInfo(bot){return BOT_CHANNELS[botChannel(bot)]}
+// Channels a new Bot may use (平台管理 → 功能开关, bootstrap botChannels);
+// only Feishu until an administrator opens more. Existing Bots of a channel
+// turned off later stay listed and editable.
+function botEnabledChannels(){const ids=(Array.isArray(state.data?.botChannels)?state.data.botChannels:[]).filter(id=>BOT_CHANNELS[id]);return ids.length?ids:['feishu']}
+function botEnabledChannelNames(){const n=botEnabledChannels().map(botChannelLabel);return lfT(n.join('、'),n.length>1?`${n.slice(0,-1).join(', ')} and ${n.at(-1)}`:n[0])}
 function botWebhook(bot){return botChannel(bot)==='wecom_webhook'}
 function botSteps(bot){return botWebhook(bot)?[[1,lfT('填写 Webhook','Enter the webhook')],[2,lfT('发送测试','Send a test')]]:botChannel(bot)==='wecom'?BOT_STEPS:BOT_TENANT_STEPS}
 function botNewKey(){return (crypto.randomUUID?.()||String(Date.now())+Math.random().toString(16).slice(2)).replace(/-/g,'').slice(0,32)}
@@ -75,7 +80,7 @@ function botRowHTML(bot){
  const id=escapeHTML(bot.id),name=escapeHTML(bot.name),manage=canManageBot(bot),wecom=botChannel(bot)==='wecom';
  const target=wecom||bot.target?botTargetHTML(bot.target):`<span class="bot-target">${botTenantBadge(bot.tenantState)}</span>`;
  const model=globalThis.AgentFlowAssistantModels?.concreteModelId(bot.model)??bot.model;
- const sub=[wecom?'':escapeHTML(botChannelLabel(bot.channel)),escapeHTML(model||''),bot.interactionEnabled?({readonly:'已启用对话（只读）',confirm:'已启用对话（网页确认）'}[botWriteApproval(bot)]||'已启用对话'):''].filter(Boolean).join(' · ');
+ const sub=[wecom?'':escapeHTML(botChannelLabel(bot.channel)),escapeHTML(model||''),bot.interactionEnabled?({readonly:'已启用对话（只读）',tiered:'已启用对话（分级确认）',confirm:'已启用对话（网页确认）',auto:'已启用对话（自动执行）'}[botWriteApproval(bot)]||'已启用对话'):''].filter(Boolean).join(' · ');
  return `<tr data-bot-row="${id}"><td><div class="bot-row-main"><span class="bot-glyph">${botIcon('robot')}</span><span class="bot-row-text"><b class="bot-row-name">${name}</b><small class="bot-row-sub">${sub}</small><small class="bot-row-target">${target}</small></span></div></td><td class="bot-col-target">${target}</td><td>${botEnabledBadge(bot.enabled)}</td><td class="bot-col-sub">${botHealthBadge(bot.health)}</td><td class="bot-col-actions"><div class="bot-row-actions"><button type="button" class="hui-icon-btn" data-bot-edit="${id}" aria-label="编辑 ${name}" title="编辑">${botIcon('edit')}</button>${manage?`<button type="button" class="hui-icon-btn is-danger" data-bot-delete="${id}" aria-label="删除 ${name}" title="删除">${botIcon('trash')}</button>`:''}</div></td></tr>`;
 }
 function botListHTML(items){
@@ -84,8 +89,12 @@ function botListHTML(items){
 }
 function botGuideHTML(){
  const project=typeof currentProject==='function'?currentProject():null;
- const steps=[['① 填写凭据','名称、Bot ID 与 Secret'],['② 选择接收会话','绑定单聊或群聊'],['③ 发送测试','确认消息能送达']];
- return `<div class="bot-guide"><div class="bot-guide-icon">${botIcon('robot')}</div><h2>让任务进展抵达企业微信</h2><p class="muted">还没有机器人。三步完成配置，随后在 LOOP 设置或 AI 定时任务中选择这个 Bot。</p><ol>${steps.map(([title,text],i)=>`<li style="--i:${i}"><b>${title}</b><span>${text}</span></li>`).join('')}</ol>${project?.name?`<p class="muted">当前项目：${escapeHTML(project.name)}</p>`:''}<button type="button" class="button primary" data-bot-new ${canCreateBot()?'':'disabled'}>${botIcon('plus')}开始添加</button></div>`;
+ // The steps follow the channel a new Bot starts on; the title names every open channel.
+ const first=botEnabledChannels()[0],c=BOT_CHANNELS[first];
+ const steps=first==='wecom'?[['① 填写凭据','名称、Bot ID 与 Secret'],['② 选择接收会话','绑定单聊或群聊'],['③ 发送测试','确认消息能送达']]
+  :first==='wecom_webhook'?[[lfT('① 填写 Webhook','① Enter the webhook'),lfT('群机器人的 Webhook 地址','The group bot’s webhook address')],[lfT('② 发送测试','② Send a test'),lfT('确认消息能送达群里','Make sure the message reaches the group')]]
+  :[[lfT('① 填写凭据','① Enter credentials'),lfT(`名称、${c.app} 与 ${c.secret}`,`Name, ${c.app} and ${c.secret}`)],[lfT('② 企业确认','② Confirm the organization'),first==='dingtalk'?lfT('首条单聊消息的企业与 CorpId 一致时自动确认','Confirmed automatically when the first direct message matches the CorpId'):lfT('成员发来首条消息后确认所属企业','Confirm the organization after the first message arrives')],[lfT('③ 通知接收人','③ Notification recipient'),lfT('选择已绑定账号的成员并试发','Pick a linked member and send a trial message')]];
+ return `<div class="bot-guide"><div class="bot-guide-icon">${botIcon('robot')}</div><h2 data-i18n-skip>${lfT(`让任务进展抵达${botEnabledChannelNames()}`,`Get task progress in ${botEnabledChannelNames()}`)}</h2><p class="muted" data-i18n-skip>${lfT('还没有机器人。按步骤完成配置，随后在 LOOP 设置或 AI 定时任务中选择这个 Bot。','No bots yet. Follow the steps, then choose it in LOOP settings or in an AI scheduled task.')}</p><ol>${steps.map(([title,text],i)=>`<li style="--i:${i}"><b>${title}</b><span>${text}</span></li>`).join('')}</ol>${project?.name?`<p class="muted">当前项目：${escapeHTML(project.name)}</p>`:''}<button type="button" class="button primary" data-bot-new ${canCreateBot()?'':'disabled'}>${botIcon('plus')}开始添加</button></div>`;
 }
 function botStepsHTML(bot,step){
  const steps=botSteps(bot);
@@ -100,13 +109,15 @@ function botEditTabHTML(bot){
 }
 function botChannelFieldHTML(bot){
  if(bot.id)return `<label>${lfT('渠道','Channel')}<span class="bot-channel-fixed"><span class="bot-chip">${escapeHTML(botChannelLabel(bot.channel))}</span><small class="muted">创建后不可修改</small></span></label>`;
- return `<label>${lfT('渠道','Channel')}<select class="select" name="channel">${Object.entries(BOT_CHANNELS).map(([id,c])=>`<option value="${id}" ${botChannel(bot)===id?'selected':''} ${c.ready?'':'disabled'}>${escapeHTML(botChannelLabel(id))}${c.ready?'':'（开发中）'}</option>`).join('')}</select></label>`;
+ const open=botEnabledChannels();
+ if(open.length===1)return `<label>${lfT('渠道','Channel')}<input type="hidden" name="channel" value="${open[0]}"><span class="bot-channel-fixed"><span class="bot-chip">${escapeHTML(botChannelLabel(open[0]))}</span></span></label>`;
+ return `<label>${lfT('渠道','Channel')}<select class="select" name="channel">${open.map(id=>[id,BOT_CHANNELS[id]]).map(([id,c])=>`<option value="${id}" ${botChannel(bot)===id?'selected':''} ${c.ready?'':'disabled'}>${escapeHTML(botChannelLabel(id))}${c.ready?'':'（开发中）'}</option>`).join('')}</select></label>`;
 }
 function botWriteFieldHTML(bot){
  const mode=botWriteApproval(bot);
- // Feishu and DingTalk: writes only through web confirmation.
- if(botChannel(bot)!=='wecom')return `<label>${lfT('执行权限','Permissions')}<select class="select" name="writeApproval"><option value="readonly" ${mode==='readonly'?'selected':''}>${lfT('只读查询（写操作到平台页面完成）','Read-only queries')}</option><option value="confirm" ${mode==='confirm'?'selected':''}>${lfT('网页确认（发送者在平台页面确认后执行）','Confirm on the web (the sender confirms on the platform first)')}</option></select></label>`;
- return `<label>${lfT('执行权限','Permissions')}<select class="select" name="writeApproval"><option value="readonly" ${mode==='readonly'?'selected':''}>${lfT('只读查询（写操作到平台页面完成）','Read-only queries')}</option><option value="confirm" ${mode==='confirm'?'selected':''}>${lfT('网页确认（发送者在平台页面确认后执行）','Confirm on the web (the sender confirms on the platform first)')}</option><option value="auto" ${mode==='auto'?'selected':''}>${lfT('自动执行（沿用发送者权限直接写入）','Run automatically (writes with the sender’s access)')}</option></select></label>`;
+ // Feishu and DingTalk: read-only, tiered, every write confirmed, or automatic.
+ if(botChannel(bot)!=='wecom')return `<label>${lfT('执行权限','Permissions')}<select class="select" name="writeApproval"><option value="readonly" ${mode==='readonly'?'selected':''}>${lfT('只读查询（写操作到平台页面完成）','Read-only queries')}</option><option value="tiered" ${mode==='tiered'?'selected':''}>${lfT('分级确认（常规操作直接执行，审批、删除等先确认）','Tiered (routine writes run at once; approvals, deletions and similar are confirmed first)')}</option><option value="confirm" ${mode==='confirm'?'selected':''}>${lfT('网页确认（发送者在平台页面确认后执行）','Confirm on the web (the sender confirms on the platform first)')}</option><option value="auto" ${mode==='auto'?'selected':''}>${lfT('自动执行（沿用发送者权限直接写入）','Run automatically (writes with the sender’s access)')}</option></select></label>`;
+ return `<label>${lfT('执行权限','Permissions')}<select class="select" name="writeApproval"><option value="readonly" ${mode==='readonly'?'selected':''}>${lfT('只读查询（写操作到平台页面完成）','Read-only queries')}</option><option value="tiered" ${mode==='tiered'?'selected':''}>${lfT('分级确认（常规操作直接执行，审批、删除等先确认）','Tiered (routine writes run at once; approvals, deletions and similar are confirmed first)')}</option><option value="confirm" ${mode==='confirm'?'selected':''}>${lfT('网页确认（发送者在平台页面确认后执行）','Confirm on the web (the sender confirms on the platform first)')}</option><option value="auto" ${mode==='auto'?'selected':''}>${lfT('自动执行（沿用发送者权限直接写入）','Run automatically (writes with the sender’s access)')}</option></select></label>`;
 }
 function botCredentialPaneHTML(bot,manage){
  const c=botChannelInfo(bot),plaintext=bot.credentialFormat==='plaintext',webhook=botWebhook(bot);
@@ -119,7 +130,7 @@ function botCredentialPreparationHTML(bot){
   feishu:lfT('在飞书开放平台创建企业自建应用，添加机器人能力，从「凭证与基础信息」复制 App ID 和 App Secret。','In Feishu Open Platform, create a self-built enterprise app, add the bot capability, and copy its App ID and App Secret from Credentials & Basic Info.'),
   dingtalk:lfT('在钉钉开放平台创建企业内部应用，启用机器人的 Stream 模式，准备 Client ID、Client Secret 和企业 CorpId。','In DingTalk Open Platform, create an internal enterprise app, enable the bot’s Stream mode, and prepare the Client ID, Client Secret, and CorpId.'),
  };
- return `<p class="muted bot-hint">${instructions[botChannel(bot)]} <a href="https://github.com/Tencent/LoopForge/blob/main/docs/im-channels.md" target="_blank" rel="noopener noreferrer">${lfT('查看接入手册','Setup guide')}</a></p>`;
+ return `<p class="muted bot-hint">${instructions[botChannel(bot)]} <a href="https://github.com/goodloris/LoopForge/blob/main/docs/im-channels.md" target="_blank" rel="noopener noreferrer">${lfT('查看接入手册','Setup guide')}</a></p>`;
 }
 // DingTalk: the administrator enters the expected CorpId; it can be
 // corrected until the first matching message locks it.
@@ -363,6 +374,8 @@ function renderBots(){
 // The heading owns the page's solid "添加 Bot"; on an empty list the guide's "开始添加" replaces it.
 // The editor has its own primary action, and reopening it here would drop unsaved edits.
 function renderBotHeading(){
+ const hint=$('#botHeadingHint');
+ if(hint){const many=botEnabledChannels().length>1,names=botEnabledChannelNames();hint.textContent=lfT(`配置${names}机器人通道：在聊天中查询项目，并把任务进展发出去；在 LOOP 设置或定时任务中选用这些通道。${many?'点“添加通道”后在“渠道”中选择。':''}`,`Set up ${names} bot channels to query projects in chat and send task updates, then pick them in LOOP settings or scheduled jobs.${many?' Choose the channel after clicking Add channel.':''}`)}
  const add=$('#botNew');if(!add)return;
  add.hidden=!state.projectFilter||botUI.tab==='edit'||(!botUI.items.length&&!botUI.loading);
  add.disabled=botUI.busy||botUI.loading||!canCreateBot();
@@ -378,7 +391,7 @@ function botSwitchTab(tab){
 }
 function botOpenEditor(bot){
  if(botUI.busy||(!bot&&!canCreateBot()))return;
- botUI.selected=bot?structuredClone(bot):{name:'',botId:'',channel:'wecom',writeApproval:'readonly',enabled:true,projectId:state.projectFilter};
+ botUI.selected=bot?structuredClone(bot):{name:'',botId:'',channel:botEnabledChannels()[0],writeApproval:'readonly',enabled:true,projectId:state.projectFilter};
  Object.assign(botUI,{step:1,sessions:[],query:'',testResult:'',error:''});
  if(botUI.tab==='edit'){botMotion('tab',0);renderBots()}else botSwitchTab('edit');
 }

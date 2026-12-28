@@ -88,6 +88,15 @@ const cleanups = [];
 export function track(label, fn) {
   cleanups.push({ label, fn });
 }
+
+// openBotChannels opens every Bot channel (a fresh platform opens only
+// Feishu) and restores the previous choice at cleanup. Suites that create
+// WeCom or DingTalk Bots call it first; it needs a platform administrator.
+export async function openBotChannels() {
+  const before = (await get('/api/platform/features')).botChannels;
+  await put('/api/platform/features', { botChannels: ['wecom', 'wecom_webhook', 'feishu', 'dingtalk'] });
+  if (Array.isArray(before)) track('bot channels', () => put('/api/platform/features', { botChannels: before }));
+}
 export async function cleanup() {
   if (cfg.keep) {
     console.log(`AGENTFLOW_E2E_KEEP=1: leaving ${cleanups.length} resources in place`);

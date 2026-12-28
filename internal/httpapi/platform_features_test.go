@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/notification"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 
@@ -127,5 +130,80 @@ func TestPlatformFeaturesChannelsSwitch(t *testing.T) {
 	boot = requestEmptyJSON[map[string]any](t, server, http.MethodGet, "/api/bootstrap", http.StatusOK)
 	if boot["channelsVisible"] != false {
 		t.Fatalf("bootstrap channelsVisible after disable = %v, want false", boot["channelsVisible"])
+	}
+}
+
+// enableAllBotChannels lets a test create Bots of every channel, which the
+// platform otherwise limits to Feishu.
+func enableAllBotChannels(t *testing.T, s *repo.Store) {
+	t.Helper()
+	settings := s.PlatformSettings()
+	settings.BotChannels = []string{domain.BotChannelFeishu, domain.BotChannelWeCom, domain.BotChannelWeComWebhook, domain.BotChannelDingTalk}
+	if err := s.PutPlatformSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only Feishu is on until an administrator changes it; a selection is
+// normalized, and turning every channel off is refused.
+func TestPlatformFeaturesBotChannels(t *testing.T) {
+	s, h, admin, _ := publicURLFixture(t, "")
+	if code, view := featuresCall(t, h, admin, http.MethodGet, ""); code != http.StatusOK || !reflect.DeepEqual(view.BotChannels, []string{"feishu"}) {
+		t.Fatalf("default = %d %+v", code, view.BotChannels)
+	}
+	code, view := featuresCall(t, h, admin, http.MethodPut, `{"botChannels":["dingtalk","feishu","dingtalk"]}`)
+	if code != http.StatusOK || !reflect.DeepEqual(view.BotChannels, []string{"feishu", "dingtalk"}) {
+		t.Fatalf("save = %d %+v", code, view.BotChannels)
+	}
+	for _, body := range []string{`{"botChannels":[]}`, `{"botChannels":["slack"]}`} {
+		if code, _ := featuresCall(t, h, admin, http.MethodPut, body); code != http.StatusBadRequest {
+			t.Fatalf("%s = %d", body, code)
+		}
+	}
+	if got := s.PlatformSettings().EnabledBotChannels(); !reflect.DeepEqual(got, []string{"feishu", "dingtalk"}) {
+		t.Fatalf("rejected saves changed the selection: %v", got)
+	}
+}
+
+// A channel that is off cannot get a new Bot, but a Bot created while it was
+// on stays editable after it is turned off.
+func TestBotCreationFollowsChannelSwitch(t *testing.T) {
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.PutProject(domain.Project{ID: "p", Name: "测试项目"}); err != nil {
+		t.Fatal(err)
+	}
+	svc := notification.New(s)
+	svc.Interactions.RegisterChannel(&webhookAPIChannel{})
+	h := &notificationHandlers{deps: &deps{repo: s}, service: svc}
+	g := gin.New()
+	g.POST("/bots", h.bots)
+	g.PUT("/bots/:id", h.bot)
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		g.ServeHTTP(rec, req)
+		return rec
+	}
+	create := `{"projectId":"p","name":"群","channel":"wecom_webhook","secret":"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=example-webhook-key-0000","enabled":true}`
+	if rsp := request("POST", "/bots", create); rsp.Code != http.StatusConflict || !strings.Contains(rsp.Body.String(), "channel_disabled") {
+		t.Fatalf("create with the channel off = %d %s", rsp.Code, rsp.Body.String())
+	}
+	enableAllBotChannels(t, s)
+	rsp := request("POST", "/bots", create)
+	if rsp.Code != http.StatusOK {
+		t.Fatalf("create with the channel on = %d %s", rsp.Code, rsp.Body.String())
+	}
+	var bot domain.NotificationBot
+	_ = json.Unmarshal(rsp.Body.Bytes(), &bot)
+	if err := s.PutPlatformSettings(domain.PlatformSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if rsp := request("PUT", "/bots/"+bot.ID, `{"projectId":"p","name":"改名","channel":"wecom_webhook","enabled":true}`); rsp.Code != http.StatusOK {
+		t.Fatalf("edit after the channel was turned off = %d %s", rsp.Code, rsp.Body.String())
 	}
 }
