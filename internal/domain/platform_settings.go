@@ -29,9 +29,65 @@ type PlatformSettings struct {
 	// channels) in the web UI. Off by default. It only controls display:
 	// Bots already configured keep receiving messages and sending
 	// notifications.
-	ChannelsVisible bool      `json:"channelsVisible,omitempty"`
-	UpdatedBy       string    `json:"updatedBy,omitempty"`
-	UpdatedAt       time.Time `json:"updatedAt,omitempty"`
+	ChannelsVisible bool `json:"channelsVisible,omitempty"`
+	// BotChannels are the channels 通道管理 offers for a new Bot. Empty
+	// means never chosen: only Feishu. It only gates creation; Bots of a
+	// channel turned off later keep running and stay editable.
+	BotChannels []string  `json:"botChannels,omitempty"`
+	UpdatedBy   string    `json:"updatedBy,omitempty"`
+	UpdatedAt   time.Time `json:"updatedAt,omitempty"`
+}
+
+// botChannelOrder is the display order of the switchable Bot channels.
+var botChannelOrder = []string{BotChannelFeishu, BotChannelWeCom, BotChannelWeComWebhook, BotChannelDingTalk}
+
+// DefaultBotChannels is what a platform offers before an administrator
+// chooses: Feishu only.
+var DefaultBotChannels = []string{BotChannelFeishu}
+
+// EnabledBotChannels returns the channels a new Bot may use, in display order.
+func (s PlatformSettings) EnabledBotChannels() []string {
+	if out, err := NormalizeBotChannels(s.BotChannels); err == nil {
+		return out
+	}
+	return append([]string(nil), DefaultBotChannels...)
+}
+
+// BotChannelEnabled reports whether a new Bot may use channel.
+func (s PlatformSettings) BotChannelEnabled(channel string) bool {
+	for _, id := range s.EnabledBotChannels() {
+		if id == channel {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeBotChannels validates a channel selection and returns it
+// de-duplicated in display order. At least one channel must stay on.
+func NormalizeBotChannels(in []string) ([]string, error) {
+	seen := map[string]bool{}
+	for _, raw := range in {
+		id := strings.TrimSpace(raw)
+		known := false
+		for _, c := range botChannelOrder {
+			known = known || c == id
+		}
+		if !known {
+			return nil, errors.New("不支持的渠道：" + id)
+		}
+		seen[id] = true
+	}
+	var out []string
+	for _, c := range botChannelOrder {
+		if seen[c] {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("至少打开一个渠道")
+	}
+	return out, nil
 }
 
 // PublicURLMaxLen bounds the stored address.

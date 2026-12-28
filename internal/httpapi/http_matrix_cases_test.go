@@ -31,6 +31,7 @@ func cvBNewHTTPFixture(t *testing.T) cvBHTTPFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	enableAllBotChannels(t, s)
 	user, ok := s.User(1)
 	if !ok {
 		t.Fatal("OpenTest user 1 missing")

@@ -9,6 +9,15 @@ const platformFeaturesEndpoint = '/api/platform/features';
 // 已开启的自动进化策略和进化 API 不受影响。
 //
 // 通道管理默认隐藏：开关只管界面入口，已有 Bot 配置照常收发消息与通知。
+//
+// 可用渠道（botChannels）决定新建通道时能选哪些渠道，默认只开飞书；至少保留
+// 一个。关闭渠道只影响新建，已有的该渠道 Bot 照常运行、可以编辑。
+const platformBotChannelOptions = [
+  ['feishu', () => lfT('飞书', 'Feishu')],
+  ['wecom', () => lfT('企业微信', 'WeCom')],
+  ['wecom_webhook', () => lfT('企业微信群机器人', 'WeCom group webhook')],
+  ['dingtalk', () => lfT('钉钉', 'DingTalk')],
+];
 function platformFeaturesHTML() {
   return `
     <section class="platform-admin-main-card" id="platformFeaturesCard">
@@ -32,8 +41,16 @@ function platformFeaturesHTML() {
           <span>${lfT('显示通道管理', 'Show channels')}</span>
         </label>
         <small class="platform-field-hint">${lfT(
-          '默认隐藏。隐藏只影响界面入口（侧边栏、命令面板，以及 LOOP 设置和定时任务里的通知通道选择器，有历史配置时只读展示），已有的企业微信、飞书、钉钉 Bot 配置照常收发消息与通知。',
-          'Hidden by default. Hiding only removes the entries (sidebar, command palette, and the notification channel picker in LOOP settings and AI schedules, which stays read-only where a channel is already set); WeCom, Feishu and DingTalk Bots already configured keep receiving messages and sending notifications.',
+          '默认隐藏。隐藏只影响界面入口（侧边栏、命令面板，以及 LOOP 设置和定时任务里的通知通道选择器，有历史配置时只读展示），已配置的 Bot 照常收发消息与通知。',
+          'Hidden by default. Hiding only removes the entries (sidebar, command palette, and the notification channel picker in LOOP settings and AI schedules, which stays read-only where a channel is already set); Bots already configured keep receiving messages and sending notifications.',
+        )}</small>
+        <fieldset class="platform-check-group" data-bot-channels>
+          <legend>${lfT('可用渠道', 'Available channels')}</legend>
+          ${platformBotChannelOptions.map(([id, label]) => `<label class="platform-check"><input type="checkbox" name="botChannel" value="${id}"><span>${label()}</span></label>`).join('')}
+        </fieldset>
+        <small class="platform-field-hint">${lfT(
+          '新建通道时可以选择的渠道，默认只开飞书，至少保留一个。通道管理的说明文字随之只列出打开的渠道。关闭渠道只影响新建，已有的该渠道 Bot 照常运行、可以编辑。',
+          'The channels a new channel can use. Only Feishu is on by default, and at least one must stay on. The channels page only mentions the channels that are on. Turning a channel off only stops new Bots on it; existing ones keep running and stay editable.',
         )}</small>
         <div class="platform-admin-row" data-features-meta><div class="platform-admin-info" data-i18n-skip></div></div>
       </form>
@@ -55,7 +72,12 @@ async function loadPlatformFeatures(host) {
     .filter(item => item.field);
   const meta = card.querySelector('[data-features-meta] .platform-admin-info');
 
+  const channelFields = [...card.querySelectorAll('input[name="botChannel"]')];
+
   function render(view) {
+    const open = Array.isArray(view.botChannels) ? view.botChannels : ['feishu'];
+    for (const field of channelFields) field.checked = open.includes(field.value);
+    if (state.data) state.data.botChannels = open;
     meta.innerHTML = view.updatedBy
       ? `<small>${lfT('最后修改', 'Last changed by')}：${escapeHTML(view.updatedBy)}${view.updatedAt ? ` · ${escapeHTML(new Date(view.updatedAt).toLocaleString())}` : ''}</small>`
       : '';
@@ -83,9 +105,31 @@ async function loadPlatformFeatures(host) {
       }
     };
   }
+  for (const field of channelFields) {
+    field.disabled = true;
+    field.onchange = async () => {
+      const wanted = channelFields.filter(f => f.checked).map(f => f.value);
+      if (!wanted.length) {
+        field.checked = true;
+        toast(lfT('至少打开一个渠道', 'Keep at least one channel on'), 'warn');
+        return;
+      }
+      channelFields.forEach(f => { f.disabled = true; });
+      try {
+        render(await api(platformFeaturesEndpoint, {method: 'PUT', body: JSON.stringify({botChannels: wanted})}));
+        toast(lfT('已更新可用渠道', 'Available channels updated'), 'ok');
+      } catch (error) {
+        field.checked = !field.checked;
+        toast(error.message, 'err');
+      } finally {
+        channelFields.forEach(f => { f.disabled = false; });
+      }
+    };
+  }
   try {
     render(await api(platformFeaturesEndpoint, {silent: true}));
     for (const {field} of fields) field.disabled = false;
+    for (const field of channelFields) field.disabled = false;
   } catch (error) {
     meta.innerHTML = `<small class="bot-record-error">${escapeHTML(error.message)}</small>`;
   }

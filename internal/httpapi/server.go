@@ -1012,6 +1012,8 @@ func (s *Server) bootstrap(c *gin.Context) {
 		// 通道管理 are hidden unless an administrator turns them on.
 		"evolutionWorkbenchVisible": platformSettings.EvolutionWorkbenchVisible,
 		"channelsVisible":           platformSettings.ChannelsVisible,
+		// Channels 通道管理 offers for a new Bot (Feishu unless changed).
+		"botChannels": platformSettings.EnabledBotChannels(),
 	})
 }
 

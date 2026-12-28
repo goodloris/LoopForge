@@ -12,6 +12,8 @@
 | `AGENTFLOW_BOT_BODY_RETENTION_DAYS` | 默认 `90`。已结束的对话、通知、网页确认草稿的正文，以及 Bot 轮次的原生 CLI 日志，在结束这么多天后清除。`0` 表示不清除 |
 | `AGENTFLOW_BOT_RECORD_RETENTION_DAYS` | 默认 `180`。已结束的记录本身在这么多天后删除。`0` 表示不删除；小于正文保留期时按正文保留期处理 |
 
+**可用渠道**：平台默认只开飞书。新建通道时，“渠道”只列出平台管理员在“平台管理 → 功能开关 → 可用渠道”中打开的渠道，通道管理页的说明文字也只提这些渠道；只开一个渠道时不显示下拉框。要配置企业微信、企业微信群机器人或钉钉，先在这里打开对应渠道，至少保留一个。关闭渠道只阻止新建，已有的该渠道 Bot 照常收发消息与通知，也可以继续编辑。接口直接新建关闭渠道的 Bot 时返回 `409 channel_disabled`。
+
 **Compose 部署**（`./start.sh`、`./start.sh dev`、`scripts/install.sh`）：`scripts/configure.sh` 会在 `.env` 中生成 `AGENTFLOW_CREDENTIAL_KEYS`，旧的 `.env` 缺少这一项时也会自动补上；`compose.yaml` 会把它、`AGENTFLOW_PUBLIC_URL`（未设置时使用 `LOOPFORGE_PUBLIC_URL`）和 `AGENTFLOW_BOT_WORKERS_ENABLED` 传给平台容器。**`.env` 里的密钥要和数据库备份一起保管**，密钥丢失后已保存的 Secret 无法解密，只能重新填写。确认生效：平台启动日志中有 `bot credential keyring current_kid=...`；如果日志显示 `AGENTFLOW_CREDENTIAL_KEYS is not set`，说明容器没有拿到这个变量。
 
 生成一把密钥：

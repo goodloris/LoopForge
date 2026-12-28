@@ -12,6 +12,11 @@ const BOT_TENANT={awaiting_confirmation:['企业待确认','warn'],locked:['企�
 function botChannel(bot){return BOT_CHANNELS[bot?.channel]?bot.channel:'wecom'}
 function botChannelLabel(id){const c=BOT_CHANNELS[id]||BOT_CHANNELS.wecom;return lfT(c.name,{wecom:'WeCom',wecom_webhook:'WeCom group webhook',feishu:'Feishu',dingtalk:'DingTalk'}[BOT_CHANNELS[id]?id:'wecom'])}
 function botChannelInfo(bot){return BOT_CHANNELS[botChannel(bot)]}
+// Channels a new Bot may use (平台管理 → 功能开关, bootstrap botChannels);
+// only Feishu until an administrator opens more. Existing Bots of a channel
+// turned off later stay listed and editable.
+function botEnabledChannels(){const ids=(Array.isArray(state.data?.botChannels)?state.data.botChannels:[]).filter(id=>BOT_CHANNELS[id]);return ids.length?ids:['feishu']}
+function botEnabledChannelNames(){const n=botEnabledChannels().map(botChannelLabel);return lfT(n.join('、'),n.length>1?`${n.slice(0,-1).join(', ')} and ${n.at(-1)}`:n[0])}
 function botWebhook(bot){return botChannel(bot)==='wecom_webhook'}
 function botSteps(bot){return botWebhook(bot)?[[1,lfT('填写 Webhook','Enter the webhook')],[2,lfT('发送测试','Send a test')]]:botChannel(bot)==='wecom'?BOT_STEPS:BOT_TENANT_STEPS}
 function botNewKey(){return (crypto.randomUUID?.()||String(Date.now())+Math.random().toString(16).slice(2)).replace(/-/g,'').slice(0,32)}
@@ -84,8 +89,12 @@ function botListHTML(items){
 }
 function botGuideHTML(){
  const project=typeof currentProject==='function'?currentProject():null;
- const steps=[['① 填写凭据','名称、Bot ID 与 Secret'],['② 选择接收会话','绑定单聊或群聊'],['③ 发送测试','确认消息能送达']];
- return `<div class="bot-guide"><div class="bot-guide-icon">${botIcon('robot')}</div><h2>让任务进展抵达企业微信</h2><p class="muted">还没有机器人。三步完成配置，随后在 LOOP 设置或 AI 定时任务中选择这个 Bot。</p><ol>${steps.map(([title,text],i)=>`<li style="--i:${i}"><b>${title}</b><span>${text}</span></li>`).join('')}</ol>${project?.name?`<p class="muted">当前项目：${escapeHTML(project.name)}</p>`:''}<button type="button" class="button primary" data-bot-new ${canCreateBot()?'':'disabled'}>${botIcon('plus')}开始添加</button></div>`;
+ // The steps follow the channel a new Bot starts on; the title names every open channel.
+ const first=botEnabledChannels()[0],c=BOT_CHANNELS[first];
+ const steps=first==='wecom'?[['① 填写凭据','名称、Bot ID 与 Secret'],['② 选择接收会话','绑定单聊或群聊'],['③ 发送测试','确认消息能送达']]
+  :first==='wecom_webhook'?[[lfT('① 填写 Webhook','① Enter the webhook'),lfT('群机器人的 Webhook 地址','The group bot’s webhook address')],[lfT('② 发送测试','② Send a test'),lfT('确认消息能送达群里','Make sure the message reaches the group')]]
+  :[[lfT('① 填写凭据','① Enter credentials'),lfT(`名称、${c.app} 与 ${c.secret}`,`Name, ${c.app} and ${c.secret}`)],[lfT('② 企业确认','② Confirm the organization'),first==='dingtalk'?lfT('首条单聊消息的企业与 CorpId 一致时自动确认','Confirmed automatically when the first direct message matches the CorpId'):lfT('成员发来首条消息后确认所属企业','Confirm the organization after the first message arrives')],[lfT('③ 通知接收人','③ Notification recipient'),lfT('选择已绑定账号的成员并试发','Pick a linked member and send a trial message')]];
+ return `<div class="bot-guide"><div class="bot-guide-icon">${botIcon('robot')}</div><h2 data-i18n-skip>${lfT(`让任务进展抵达${botEnabledChannelNames()}`,`Get task progress in ${botEnabledChannelNames()}`)}</h2><p class="muted" data-i18n-skip>${lfT('还没有机器人。按步骤完成配置，随后在 LOOP 设置或 AI 定时任务中选择这个 Bot。','No bots yet. Follow the steps, then choose it in LOOP settings or in an AI scheduled task.')}</p><ol>${steps.map(([title,text],i)=>`<li style="--i:${i}"><b>${title}</b><span>${text}</span></li>`).join('')}</ol>${project?.name?`<p class="muted">当前项目：${escapeHTML(project.name)}</p>`:''}<button type="button" class="button primary" data-bot-new ${canCreateBot()?'':'disabled'}>${botIcon('plus')}开始添加</button></div>`;
 }
 function botStepsHTML(bot,step){
  const steps=botSteps(bot);
@@ -100,7 +109,9 @@ function botEditTabHTML(bot){
 }
 function botChannelFieldHTML(bot){
  if(bot.id)return `<label>${lfT('渠道','Channel')}<span class="bot-channel-fixed"><span class="bot-chip">${escapeHTML(botChannelLabel(bot.channel))}</span><small class="muted">创建后不可修改</small></span></label>`;
- return `<label>${lfT('渠道','Channel')}<select class="select" name="channel">${Object.entries(BOT_CHANNELS).map(([id,c])=>`<option value="${id}" ${botChannel(bot)===id?'selected':''} ${c.ready?'':'disabled'}>${escapeHTML(botChannelLabel(id))}${c.ready?'':'（开发中）'}</option>`).join('')}</select></label>`;
+ const open=botEnabledChannels();
+ if(open.length===1)return `<label>${lfT('渠道','Channel')}<input type="hidden" name="channel" value="${open[0]}"><span class="bot-channel-fixed"><span class="bot-chip">${escapeHTML(botChannelLabel(open[0]))}</span></span></label>`;
+ return `<label>${lfT('渠道','Channel')}<select class="select" name="channel">${open.map(id=>[id,BOT_CHANNELS[id]]).map(([id,c])=>`<option value="${id}" ${botChannel(bot)===id?'selected':''} ${c.ready?'':'disabled'}>${escapeHTML(botChannelLabel(id))}${c.ready?'':'（开发中）'}</option>`).join('')}</select></label>`;
 }
 function botWriteFieldHTML(bot){
  const mode=botWriteApproval(bot);
@@ -363,6 +374,8 @@ function renderBots(){
 // The heading owns the page's solid "添加 Bot"; on an empty list the guide's "开始添加" replaces it.
 // The editor has its own primary action, and reopening it here would drop unsaved edits.
 function renderBotHeading(){
+ const hint=$('#botHeadingHint');
+ if(hint){const many=botEnabledChannels().length>1,names=botEnabledChannelNames();hint.textContent=lfT(`配置${names}机器人通道：在聊天中查询项目，并把任务进展发出去；在 LOOP 设置或定时任务中选用这些通道。${many?'点“添加通道”后在“渠道”中选择。':''}`,`Set up ${names} bot channels to query projects in chat and send task updates, then pick them in LOOP settings or scheduled jobs.${many?' Choose the channel after clicking Add channel.':''}`)}
  const add=$('#botNew');if(!add)return;
  add.hidden=!state.projectFilter||botUI.tab==='edit'||(!botUI.items.length&&!botUI.loading);
  add.disabled=botUI.busy||botUI.loading||!canCreateBot();
@@ -378,7 +391,7 @@ function botSwitchTab(tab){
 }
 function botOpenEditor(bot){
  if(botUI.busy||(!bot&&!canCreateBot()))return;
- botUI.selected=bot?structuredClone(bot):{name:'',botId:'',channel:'wecom',writeApproval:'readonly',enabled:true,projectId:state.projectFilter};
+ botUI.selected=bot?structuredClone(bot):{name:'',botId:'',channel:botEnabledChannels()[0],writeApproval:'readonly',enabled:true,projectId:state.projectFilter};
  Object.assign(botUI,{step:1,sessions:[],query:'',testResult:'',error:''});
  if(botUI.tab==='edit'){botMotion('tab',0);renderBots()}else botSwitchTab('edit');
 }
