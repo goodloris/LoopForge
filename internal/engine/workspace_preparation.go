@@ -172,6 +172,7 @@ func (e *Engine) preparedWorkspaceRequest(run domain.Run, request domain.RunnerW
 	bindRunnerRepositories(invocation, run, credentials.GitUserName, credentials.GitUserEmail)
 	invocation.GitSSHUserID = 0
 	invocation.GitHTTPUserID = 0
+	invocation.ServiceCredentialUserID = 0
 	assets := e.resolveRunScriptMCPAssets(run)
 	invocation.Assets = assets
 	invocation.MCPCallServers = assets.MCPServers
@@ -183,6 +184,9 @@ func (e *Engine) preparedWorkspaceRequest(run domain.Run, request domain.RunnerW
 	terminalOpen := request.Operation == domain.RunnerWorkspaceOperationTerminal && request.Terminal != nil && request.Terminal.Operation == "open"
 	if runnerID != "" && (request.Operation == domain.RunnerWorkspaceOperationPrepare || terminalOpen) {
 		invocation.GitHTTPCredentials = runner.FilterGitHTTPCredentials(credentials.GitHTTPCredentials)
+		if runner.SupportsServiceCredentials() {
+			invocation.ServiceCredentials = domain.NeededServiceCredentials(credentials.ServiceCredentials, invocation.Assets.MCPServers, invocation.MCPCallServers)
+		}
 		if len(invocation.GitSSHRemotes()) > 0 {
 			invocation.GitSSHKeys = credentials.GitSSHKeys
 		}

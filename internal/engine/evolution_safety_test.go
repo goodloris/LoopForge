@@ -181,7 +181,7 @@ func TestEvolutionReplayKeepsOnlyModelCredentials(t *testing.T) {
 	}
 	inv := &domain.RunnerInvocation{}
 	bindRunnerRepositories(inv, replay, "owner", "owner@example.test")
-	if inv.GitHTTPUserID != 0 || inv.GitSSHUserID != 0 || inv.Repository != nil || len(inv.Repositories) != 0 {
+	if inv.GitHTTPUserID != 0 || inv.ServiceCredentialUserID != 0 || inv.GitSSHUserID != 0 || inv.Repository != nil || len(inv.Repositories) != 0 {
 		t.Fatal("runner claim would rehydrate external credentials")
 	}
 }
@@ -254,7 +254,7 @@ func TestEvolutionReplayRunnerDispatchHasNoExternalBindings(t *testing.T) {
 		t.Fatalf("unexpected queued tasks: %d", len(tasks))
 	}
 	inv := tasks[0].Invocation
-	if !inv.DisableBrowser || inv.GitHTTPUserID != 0 || inv.GitSSHUserID != 0 || len(inv.MCPCallServers) != 0 || len(inv.GitHTTPCredentials) != 0 {
+	if !inv.DisableBrowser || inv.GitHTTPUserID != 0 || inv.ServiceCredentialUserID != 0 || len(inv.ServiceCredentials) != 0 || inv.GitSSHUserID != 0 || len(inv.MCPCallServers) != 0 || len(inv.GitHTTPCredentials) != 0 {
 		t.Fatal("runner payload can acquire external bindings")
 	}
 }

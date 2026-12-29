@@ -136,7 +136,8 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
 - 凭据保存时绑定服务地址（`scheme://host[:port]`），只注入到 URL 同源的 MCP；同名但地址不同的 MCP 拿不到凭据，调用报错。
 - 绑定地址只能从声明该名称的 MCP 地址中选择，个人设置里不能手填。MCP 地址变更后需重新输入密码或令牌才能绑定到新地址（接口在地址变化且 `secret` 为空时返回 400）。
 - 密码或令牌用 `AGENTFLOW_CREDENTIAL_KEYS` 密钥环加密存在 `user_service_credentials`，AAD 绑定用户、凭据名称、地址和用户名；未配置密钥时保存返回 503。每次调用实时读取，修改后无需重启。
-- 聊天（Main Bot）、MCP 探测和在平台主机上执行的 LOOP 节点使用调用者或需求责任人的凭据。远程执行机暂不支持，节点会报“需要已保存的凭据”。
+- 聊天（Main Bot）和 MCP 探测使用调用者的凭据；LOOP 节点使用需求责任人的凭据，平台主机和远程执行机都支持。
+- 远程执行机需要 0.18.1 及以上版本。任务队列只记录责任人 ID，执行机认领任务（或工作区控制连接下发）时才补上凭据，且只包含该任务的 MCP 用到的凭据名称；凭据不写回任务记录，管理接口返回的任务也不含它。旧版本执行机拿不到凭据，节点会报“需要服务凭据”。
 - 注入后的认证头会写进沙箱内的 MCP 配置，智能体可读取，与 `github-token` 一致；只对可信的 MCP 使用。
 - 平台目前没有删除用户的功能；增加时需调用 `UsersRepo.DeleteUserServiceCredentials`。stdio 上传文件的内容保存在 `mcp_files`，payload 只保存 `fileRefs` 清单。
 

@@ -84,3 +84,25 @@ func (c ServiceCredential) AuthorizationHeader(scheme string) (string, error) {
 		return "", fmt.Errorf("不支持的凭据格式 %q", scheme)
 	}
 }
+
+// NeededServiceCredentials keeps only the credentials that the given servers
+// bind (AuthType "credential"), so an execution machine never receives a
+// user's other service credentials. It returns nil when none is needed.
+func NeededServiceCredentials(all map[string]ServiceCredential, servers ...[]MCPServerDefinition) map[string]ServiceCredential {
+	var out map[string]ServiceCredential
+	for _, list := range servers {
+		for _, server := range list {
+			if !strings.EqualFold(strings.TrimSpace(server.AuthType), "credential") {
+				continue
+			}
+			kind := strings.ToLower(strings.TrimSpace(server.CredentialKind))
+			if credential, ok := all[kind]; ok {
+				if out == nil {
+					out = map[string]ServiceCredential{}
+				}
+				out[kind] = credential
+			}
+		}
+	}
+	return out
+}

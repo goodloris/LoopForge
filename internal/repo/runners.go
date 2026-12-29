@@ -138,10 +138,11 @@ func runnerTaskFromRow(row runnerTaskRow) domain.RunnerTask {
 }
 
 func runnerTaskPayloadBytes(v domain.RunnerTask) []byte {
-	if v.Invocation != nil && (len(v.Invocation.GitSSHKeys) > 0 || v.Invocation.GitHTTPCredentials != nil) {
+	if v.Invocation != nil && (len(v.Invocation.GitSSHKeys) > 0 || v.Invocation.GitHTTPCredentials != nil || v.Invocation.ServiceCredentials != nil) {
 		invocation := *v.Invocation
 		invocation.GitSSHKeys = nil
 		invocation.GitHTTPCredentials = nil
+		invocation.ServiceCredentials = nil
 		v.Invocation = &invocation
 	}
 	return mustJSON(runnerTaskPayload{
@@ -881,6 +882,8 @@ func scrubRunnerTaskCredentials(task *domain.RunnerTask) {
 	task.Invocation.GitSSHKeys = nil
 	task.Invocation.GitHTTPUserID = 0
 	task.Invocation.GitHTTPCredentials = nil
+	task.Invocation.ServiceCredentialUserID = 0
+	task.Invocation.ServiceCredentials = nil
 	if task.Invocation.Repository != nil {
 		task.Invocation.Repository.GitToken = ""
 	}
