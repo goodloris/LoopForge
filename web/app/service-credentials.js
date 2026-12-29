@@ -77,13 +77,16 @@ async function loadServiceCredentialRows(panel, user) {
   };
 }
 
-// 从报错或 MCP 卡片跳到设置页并打开该凭据（行是异步加载的，等它出现）。
+// 从报错或 MCP 卡片跳到设置页并打开该凭据（行是异步加载的，等它出现）；
+// kind 为空时只定位到服务凭据区块。
 function gotoServiceCredential(kind) {
   switchView('settings');
   const started = performance.now();
   const open = () => {
-    const button = document.querySelector(`#credentialPanel [data-service-credential="${CSS.escape(kind)}"]`);
+    const button = kind && document.querySelector(`#credentialPanel [data-service-credential="${CSS.escape(kind)}"]`);
     if (button) { button.scrollIntoView({block:'nearest'}); button.click(); return; }
+    const section = document.querySelector('#credentialPanel [data-credential-group="service"]');
+    if (!kind && section) { section.scrollIntoView({block:'start'}); return; }
     if (performance.now() - started < 5000) setTimeout(open, 100);
     else document.querySelector('#credentialPanel [data-credential-group="service"]')?.scrollIntoView({block:'nearest'});
   };
