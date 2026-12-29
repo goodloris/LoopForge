@@ -42,6 +42,7 @@ let credentialFocusRequest=0;
 function cancelCredentialFocus(){credentialFocusRequest++}
 function gotoCredential(name,sshRemote){
   const request=++credentialFocusRequest;
+  if(String(name).startsWith('serviceCredential:')&&typeof gotoServiceCredential==='function')return gotoServiceCredential(String(name).slice(18));
   if(!Object.hasOwn(CREDENTIAL_FIELDS,name)&&!credentialKind(name)?.agentCli){switchView('settings');return}
   if(name==='gitSshKey')return openGitSSHKeys(sshRemote);
   if(name==='gitHttpCredentials')return openGitHTTPCredentials();
@@ -92,6 +93,8 @@ function credentialHint(text){
   const rule=CREDENTIAL_RULES.find(([,re])=>re.test(message));
   const owner=/责任人|Owner|该账号/i.test(message);
   if(rule)return {field:rule[0],label:CREDENTIAL_FIELDS[rule[0]],owner};
+  const service=/服务凭据 "([a-z0-9._-]+)"/.exec(message);
+  if(service)return {field:'serviceCredential:'+service[1],label:'服务凭据 '+service[1],owner};
   const cli=CREDENTIAL_KINDS.find(kind=>kind.agentCli&&new RegExp(`\\b${kind.name}[^。\\n]{0,20}API Key`,'i').test(message));
   return cli?{field:cli.key,label:cli.short,owner}:null;
 }

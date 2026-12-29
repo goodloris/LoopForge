@@ -72,12 +72,12 @@ func (c ServiceCredential) AuthorizationHeader(scheme string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(scheme)) {
 	case "", MCPCredentialSchemeBearer:
 		if c.Secret == "" {
-			return "", fmt.Errorf("凭据 %s 缺少令牌", c.Kind)
+			return "", fmt.Errorf("服务凭据 %q 缺少令牌：请在「个人设置 → 服务凭据」中补充", c.Kind)
 		}
 		return "Bearer " + c.Secret, nil
 	case MCPCredentialSchemeBasic:
 		if c.Username == "" || c.Secret == "" {
-			return "", fmt.Errorf("凭据 %s 需要用户名和密码", c.Kind)
+			return "", fmt.Errorf("服务凭据 %q 需要用户名和密码：请在「个人设置 → 服务凭据」中补充", c.Kind)
 		}
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte(c.Username+":"+c.Secret)), nil
 	default:

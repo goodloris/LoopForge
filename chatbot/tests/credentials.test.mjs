@@ -156,3 +156,9 @@ test("each agent CLI rejection links to its own credential and retry guide", () 
   }
   assert.equal(credentialHint("拒绝了你的 API Key"), null);
 });
+
+test("service credential errors point at that credential", () => {
+  const hint = credentialHint('MCP jira-http 需要服务凭据 "jira"：请在「个人设置 → 服务凭据」中配置');
+  assert.equal(hint?.field, "serviceCredential:jira");
+  assert.equal(hint?.label, "服务凭据 jira");
+});

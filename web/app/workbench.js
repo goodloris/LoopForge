@@ -931,7 +931,7 @@ function credentialConfiguredCount(user){
   const otherHosts=credentialUI().gitHttpOtherHosts;
   const count=CREDENTIAL_KINDS.filter(kind=>kind.key==='gitHttpCredentials'
     ?otherHosts??(credentialConfigured(kind,user)&&!user.gitHubCredentialConfigured)
-    :credentialConfigured(kind,user)).length;
+    :credentialConfigured(kind,user)).length+(credentialUI().serviceCredentialCount?1:0);
   if(!count)return lfT('尚未保存个人凭据','No personal credentials saved yet');
   return lfT(`已保存 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} saved`);
 }

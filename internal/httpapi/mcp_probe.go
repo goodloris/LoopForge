@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentflow/internal/mcpclient"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -50,7 +51,12 @@ func (h *mcpHandlers) probeMCPServer(c *gin.Context) {
 	}
 	bound, err := bindAssistantMCP(h.repo, server, user)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"code": "credential"})
+		out := gin.H{"code": "credential"}
+		if strings.EqualFold(strings.TrimSpace(server.AuthType), runtime.MCPAuthCredential) {
+			// These messages name the server, kind and origins only, never a secret.
+			out["message"], out["credentialKind"] = err.Error(), strings.ToLower(strings.TrimSpace(server.CredentialKind))
+		}
+		c.JSON(http.StatusOK, out)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), mcpProbeTimeout)

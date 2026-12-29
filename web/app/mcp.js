@@ -51,7 +51,8 @@ function mcpAuthSummary(item){
 }
 function mcpProbeSummary(result){
   if(result.code==='ok')return lfT(`连接成功，发现 ${result.toolCount} 个工具。`,`Connected. Found ${result.toolCount} tools.`);
-  if(result.code==='credential')return lfT('凭据无法绑定。检查个人授权、平台凭据名或 Authorization 请求头。','Could not bind credentials. Check personal authorization, the platform credential name, or the Authorization header.');
+  if(result.code==='credential'&&result.message)return result.message;
+  if(result.code==='credential')return lfT('凭据无法绑定。检查个人设置中的 GitHub 授权、服务凭据或 Authorization 请求头。','Could not bind credentials. Check your GitHub authorization, service credentials in Settings, or the Authorization header.');
   if(result.code==='egress')return lfT('该地址属于平台禁止访问的特殊地址（如链路本地或云元数据地址）。请改用服务的实际地址。','This address is in a range the platform never dials, such as link-local or cloud metadata addresses. Use the service’s real address.');
   if(result.code==='url')return lfT('URL 无效。请填写服务的 HTTP MCP 地址。','The URL is invalid. Enter the service’s HTTP MCP endpoint.');
   if(result.code==='timeout')return lfT('连接超时。请检查服务状态和平台服务器到该地址的网络。','The connection timed out. Check the service status and network access from the platform server.');
@@ -87,6 +88,10 @@ async function probeInstalledMCP(id,button){
     const result=await api(`/api/mcp-servers/${encodeURIComponent(id)}/probe`,{method:'POST',silent:true});
     output.textContent=mcpProbeMessage(result);
     output.dataset.result=result.code==='ok'?'ok':'error';
+    if(result.code==='credential'&&result.credentialKind){
+      const fix=document.createElement('button');fix.type='button';fix.className='button ghost small';fix.dataset.gotoCredential='serviceCredential:'+result.credentialKind;fix.textContent=lfT('去配置服务凭据','Set up service credential');
+      output.append(document.createElement('br'),fix);
+    }
   }catch(error){
     output.textContent=error.message;
     output.dataset.result='error';
@@ -332,7 +337,7 @@ function renderMCPManagement(){
     const id=escapeHTML(item.id),http=item.transport==='http';
     const test=http?`<button class="button ghost small" type="button" data-mcp-probe="${id}">${lfT('测试连接','Test connection')}</button>`:'';
     const debug=http?'<p class="mcp-probe-output" data-mcp-probe-result role="status"></p>':`<details class="mcp-stdio-help"><summary>${lfT('如何在沙箱里验证','Verify in a sandbox')}</summary><p>${lfT('绑定到角色或脚本后，在任务沙箱内运行：','Attach to a role or script and run this inside its sandbox:')} <code>agentflow mcp tools ${id}</code></p></details>`;
-    return `<article class="mcp-market-card is-installed"><div class="mcp-card-head"><span class="mcp-card-logo">${mcpMarketLogo(item)}</span><div><h3 data-i18n-skip>${escapeHTML(item.name)}</h3><small${personal?'':' data-i18n-skip'}>${personal?'个人专属':escapeHTML(project?.name||item.projectId)}</small></div><span class="mcp-installed-badge ${item.marketId?'is-market':'is-custom'}">${item.marketId?'市场':'自定义'}</span></div><p${item.description?' data-i18n-skip':''}>${escapeHTML(item.description||'暂无说明')}</p><div class="mcp-card-meta"><span>${mcpAuthSummary(item)}</span><span>${escapeHTML(item.transport||'stdio')}</span></div><div class="mcp-card-actions"><div class="mcp-action-buttons">${test}${item.marketId?'':`<button class="button ghost small" type="button" data-mcp-edit="${id}">修改</button>`}<button class="button ghost small danger" type="button" data-mcp-remove="${id}">移除</button></div></div>${debug}</article>`;
+    return `<article class="mcp-market-card is-installed"><div class="mcp-card-head"><span class="mcp-card-logo">${mcpMarketLogo(item)}</span><div><h3 data-i18n-skip>${escapeHTML(item.name)}</h3><small${personal?'':' data-i18n-skip'}>${personal?'个人专属':escapeHTML(project?.name||item.projectId)}</small></div><span class="mcp-installed-badge ${item.marketId?'is-market':'is-custom'}">${item.marketId?'市场':'自定义'}</span></div><p${item.description?' data-i18n-skip':''}>${escapeHTML(item.description||'暂无说明')}</p><div class="mcp-card-meta"><span>${mcpAuthSummary(item)}</span><span>${escapeHTML(item.transport||'stdio')}</span></div><div class="mcp-card-actions"><div class="mcp-action-buttons">${test}${item.authType==='credential'&&item.credentialKind?`<button class="button ghost small" type="button" data-goto-credential="serviceCredential:${escapeHTML(String(item.credentialKind).toLowerCase())}">${lfT('配置服务凭据','Set up service credential')}</button>`:''}${item.marketId?'':`<button class="button ghost small" type="button" data-mcp-edit="${id}">修改</button>`}<button class="button ghost small danger" type="button" data-mcp-remove="${id}">移除</button></div></div>${debug}</article>`;
   }).join('');
   grid.innerHTML=catalog+(cards||(query?'<div class="mcp-market-empty"><b>没有匹配的 MCP</b><p>换个关键词试试。</p></div>':`<div class="mcp-market-empty"><b>当前范围还没有 MCP</b><p>${lfT(`点击右上角「添加 MCP」，${personal?'创建个人专属配置':'为本项目接入工具'}。`,personal?'Click “Add MCP” in the top right to create a personal MCP configuration.':'Click “Add MCP” in the top right to connect tools for this project.')}</p></div>`));
   if(cards)grid.insertAdjacentHTML('beforeend',pagerHTML('mcp',pagedMCP));

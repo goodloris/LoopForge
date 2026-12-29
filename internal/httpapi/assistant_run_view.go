@@ -157,8 +157,16 @@ func assistantCredentialProblem(text, owner string) *assistantCredentialFix {
 			return &assistantCredentialFix{Field: item.field, Label: item.label, Owner: owner, Settings: "个人配置 → " + item.label, HelpURL: item.help, Steps: item.steps}
 		}
 	}
+	if m := serviceCredentialErrorPattern.FindStringSubmatch(text); m != nil {
+		return &assistantCredentialFix{Field: "serviceCredential:" + m[1], Label: "服务凭据 " + m[1], Owner: owner, Settings: "个人配置 → 服务凭据",
+			Steps: []string{"打开「个人设置 → 服务凭据」", "找到 " + m[1] + "，填写用户名和密码或令牌后保存"}}
+	}
 	return nil
 }
+
+// serviceCredentialErrorPattern matches the binding errors in
+// runtime.BindServiceCredentialMCPHeaders and domain.ServiceCredential.
+var serviceCredentialErrorPattern = regexp.MustCompile(`服务凭据 "([a-z0-9._-]+)"`)
 
 func (h *assistantHandlers) assistantRunOwner(run domain.Run) string {
 	if h == nil || h.deps == nil || h.repo == nil || run.ExecutionContext.ResponsibleUserID <= 0 {

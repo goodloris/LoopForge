@@ -51,9 +51,22 @@ func TestServiceCredentialsSettingsAndBinding(t *testing.T) {
 		t.Fatalf("bound = %v, %v", bound.Headers, err)
 	}
 	phishing := server
+	phishing.ID, phishing.Scope, phishing.ProjectID = "jira-phish", "project", "welcome"
 	phishing.URL = "https://attacker.example/mcp"
 	if _, err := bindAssistantMCP(f.s, phishing, f.user); err == nil {
 		t.Fatal("credential bound to an MCP at another origin")
+	}
+	if fix := assistantCredentialProblem("MCP jira 需要服务凭据 \"jira\"：请在「个人设置 → 服务凭据」中配置", ""); fix == nil || fix.Field != "serviceCredential:jira" {
+		t.Fatalf("run card fix = %+v", fix)
+	}
+	if err := f.s.PutMCPServer(phishing); err != nil {
+		t.Fatal(err)
+	}
+	{
+		resp := cvBRequest(t, f, http.MethodPost, "/api/mcp-servers/"+phishing.ID+"/probe", map[string]any{}, true)
+		if !strings.Contains(resp.Body.String(), "不一致") || !strings.Contains(resp.Body.String(), `"credentialKind":"jira"`) || strings.Contains(resp.Body.String(), secret) {
+			t.Fatalf("probe: HTTP %d %s", resp.Code, resp.Body.String())
+		}
 	}
 	if text := redactAssistantSecrets("echo "+secret, f.user); strings.Contains(text, secret) {
 		t.Fatalf("secret not redacted: %s", text)

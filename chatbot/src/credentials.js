@@ -205,18 +205,18 @@ const RULES = [
 export function credentialHint(text) {
   const message = String(text || "");
   if (!message) return null;
+  const owner = /责任人|Owner|该账号/i.test(message);
   for (const [field, rule] of RULES)
     if (rule.test(message))
-      return {
-        field,
-        label: CREDENTIALS[field],
-        owner: /责任人|Owner|该账号/i.test(message),
-      };
+      return { field, label: CREDENTIALS[field], owner };
+  // Service credentials are named by the MCP (runtime.BindServiceCredentialMCPHeaders).
+  const service = /服务凭据 "([a-z0-9._-]+)"/.exec(message);
+  if (service) return { field: `serviceCredential:${service[1]}`, label: `服务凭据 ${service[1]}`, owner };
   return null;
 }
 
 export function openCredentialSettings(field, sshRemote, { returnToQuickAccess = false } = {}) {
-  const credential = field === "executors" || Object.hasOwn(CREDENTIALS, field) ? field : "";
+  const credential = field === "executors" || Object.hasOwn(CREDENTIALS, field) || /^serviceCredential:[a-z0-9._-]+$/.test(field) ? field : "";
   const resume = credential === "executors" && returnToQuickAccess;
   if (window.parent !== window) {
     window.parent.postMessage(

@@ -87,7 +87,7 @@ func credentialAuthorization(server domain.MCPServerDefinition, kind string, ser
 	if credential, ok := service[strings.ToLower(kind)]; ok {
 		origin, err := domain.ServiceOrigin(server.URL)
 		if err != nil || origin != credential.Origin {
-			return "", fmt.Errorf("MCP %s 的地址与服务凭据 %q 绑定的地址 %s 不一致，未注入凭据；请确认该 MCP 可信后在个人设置中更新凭据地址", server.Name, kind, credential.Origin)
+			return "", fmt.Errorf("MCP %s 的地址 %s 与服务凭据 %q 绑定的地址 %s 不一致，未注入凭据；确认该 MCP 可信后，到「个人设置 → 服务凭据」选择它的地址重新保存", server.Name, origin, kind, credential.Origin)
 		}
 		return credential.AuthorizationHeader(server.CredentialScheme)
 	}
@@ -95,7 +95,7 @@ func credentialAuthorization(server domain.MCPServerDefinition, kind string, ser
 	if token := strings.TrimSpace(extra[kind]); token != "" && (scheme == "" || scheme == domain.MCPCredentialSchemeBearer) {
 		return "Bearer " + token, nil
 	}
-	return "", fmt.Errorf("MCP %s requires the saved credential %q; configure it in personal settings → 服务凭据", server.Name, kind)
+	return "", fmt.Errorf("MCP %s 需要服务凭据 %q：请在「个人设置 → 服务凭据」中配置", server.Name, kind)
 }
 
 // RequiresMCPCredential reports whether any server needs a saved credential.
