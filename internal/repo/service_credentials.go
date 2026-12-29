@@ -14,6 +14,9 @@ import (
 var (
 	ErrServiceCredentialSecretRequired = errors.New("请填写密码或令牌")
 	ErrServiceCredentialUsername       = errors.New("用户名不能包含冒号")
+	// ErrServiceCredentialRebind keeps a stored secret from following an MCP
+	// to a new address unless the user types it again.
+	ErrServiceCredentialRebind = errors.New("MCP 地址变了，请重新输入密码或令牌后再保存")
 )
 
 func serviceCredentialAAD(userID int64, kind, origin, username string) string {
@@ -61,6 +64,9 @@ func (r *UsersRepo) SaveServiceCredential(userID int64, input domain.ServiceCred
 		}
 		if !ok {
 			return domain.ServiceCredential{}, ErrServiceCredentialSecretRequired
+		}
+		if existing.Origin != origin {
+			return domain.ServiceCredential{}, ErrServiceCredentialRebind
 		}
 		secret = existing.Secret
 	}

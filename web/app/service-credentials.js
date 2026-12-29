@@ -34,9 +34,10 @@ function serviceCredentialsSectionHTML() {
 function serviceCredentialUsage(item, decl) {
   if (!decl?.origins.size) return lfT('没有 MCP 使用', 'Not used by any MCP');
   const names = [...decl.origins.values()].flat(), list = names.join(', ');
-  if (decl.origins.size === 1) return lfT(`用于 ${names.join('、')}`, `Used by ${list}`);
+  if (item && !decl.origins.has(item.origin)) return lfT('MCP 地址已变更，需重新输入密码或令牌后保存', 'The MCP address changed; enter the password or token again and save');
   const reached = item ? decl.origins.get(item.origin) || [] : [];
   const missed = names.filter(name => !reached.includes(name));
+  if (decl.origins.size === 1) return lfT(`用于 ${names.join('、')}`, `Used by ${list}`);
   if (item && missed.length) return lfT(`用于 ${reached.join('、') || '无'}；${missed.join('、')} 地址不同，收不到这份凭据`, `Used by ${reached.join(', ') || 'none'}; ${missed.join(', ')} use another address and do not receive it`);
   return lfT(`用于 ${names.join('、')}（地址不同，一份凭据只能绑定其中一个）`, `Used by ${list} (different addresses; one credential can be bound to only one)`);
 }
@@ -89,17 +90,15 @@ function gotoServiceCredential(kind) {
   open();
 }
 
+// 地址只取自声明这个名称的 MCP，用户不能手填：凭据只是限定发给哪个 MCP。
 function serviceCredentialOriginField(saved, decl) {
   const origins = [...(decl?.origins.keys() || [])];
   const hint = '这是 MCP 服务的接入地址，通常不是你平时打开该系统的网址。凭据只会发给这个地址（协议、主机、端口）。';
-  if (origins.length === 1) {
-    return `<label class="credential-field"><span>MCP 地址</span><div class="credential-input is-plain"><input name="origin" type="text" readonly value="${escapeHTML(origins[0])}"></div><small>${escapeHTML(hint)}</small></label>`;
-  }
-  if (origins.length > 1) {
-    const current = origins.includes(saved?.origin) ? saved.origin : origins[0];
-    return `<label class="credential-field"><span>MCP 地址</span><div class="credential-input is-plain"><select name="origin" class="git-http-select">${origins.map(origin => `<option value="${escapeHTML(origin)}"${origin === current ? ' selected' : ''}>${escapeHTML(origin)} · ${escapeHTML(decl.origins.get(origin).join('、'))}</option>`).join('')}</select></div><small><span>多个 MCP 使用这个名称但地址不同，一份凭据只能绑定其中一个。</span> <span>${escapeHTML(hint)}</span></small></label>`;
-  }
-  return credentialFieldHTML({label:'MCP 地址', name:'origin', type:'text', value:saved?.origin || '', placeholder:'https://mcp.example.com', hint});
+  const readonly = (value, note) => `<label class="credential-field"><span>MCP 地址</span><div class="credential-input is-plain"><input name="origin" type="text" readonly value="${escapeHTML(value)}"></div><small>${escapeHTML(note)}</small></label>`;
+  if (!origins.length) return readonly(saved?.origin || '', '已经没有 MCP 使用这个名称，这份凭据不会再被发送，可以删除。');
+  if (origins.length === 1) return readonly(origins[0], hint);
+  const current = origins.includes(saved?.origin) ? saved.origin : origins[0];
+  return `<label class="credential-field"><span>MCP 地址</span><div class="credential-input is-plain"><select name="origin" class="git-http-select">${origins.map(origin => `<option value="${escapeHTML(origin)}"${origin === current ? ' selected' : ''}>${escapeHTML(origin)} · ${escapeHTML(decl.origins.get(origin).join('、'))}</option>`).join('')}</select></div><small><span>多个 MCP 使用这个名称但地址不同，一份凭据只能绑定其中一个。</span> <span>${escapeHTML(hint)}</span></small></label>`;
 }
 
 function openServiceCredential(user, kind, saved, decl, onChange) {
@@ -107,6 +106,7 @@ function openServiceCredential(user, kind, saved, decl, onChange) {
   const opener = document.activeElement;
   const endpoint = `/api/users/${encodeURIComponent(user.id)}/service-credentials`;
   const basic = (decl?.scheme || (saved?.username ? 'basic' : 'bearer')) === 'basic';
+  const orphan = !decl?.origins.size;
   const dialog = document.createElement('dialog');
   dialog.id = 'serviceCredentialDialog';
   dialog.className = 'git-ssh-dialog';
@@ -119,16 +119,26 @@ function openServiceCredential(user, kind, saved, decl, onChange) {
     <p class="git-ssh-description"><span>${basic ? '平台按 HTTP Basic 认证发送用户名和密码。' : '平台按 Bearer 令牌发送。'}</span> <span>调用时以你的身份访问该服务，修改后下一次调用即生效。</span></p>
     <form class="git-ssh-key-form">
       ${serviceCredentialOriginField(saved, decl)}
-      ${basic ? credentialFieldHTML({label:'用户名', name:'username', type:'text', value:saved?.username || '', placeholder:'登录用户名', hint:null}) : ''}
-      ${credentialFieldHTML({label:basic ? '密码' : '令牌', name:'secret', placeholder:saved ? '留空保留现有值' : '', hint:'加密保存，保存后不再显示，调用时原样发给上面的地址；非 HTTPS 地址会明文传输。智能体运行时能读到 MCP 配置中的认证头，请只用于可信的 MCP。'})}
+      <div class="credential-note is-warn" data-service-rebind hidden>${credentialGlyph('alert', 14)}<span></span></div>
+      ${orphan ? '' : `${basic ? credentialFieldHTML({label:'用户名', name:'username', type:'text', value:saved?.username || '', placeholder:'登录用户名', hint:null}) : ''}
+      ${credentialFieldHTML({label:basic ? '密码' : '令牌', name:'secret', placeholder:saved ? '留空保留现有值' : '', hint:'加密保存，保存后不再显示，调用时原样发给上面的地址；非 HTTPS 地址会明文传输。智能体运行时能读到 MCP 配置中的认证头，请只用于可信的 MCP。'})}`}
       <p class="git-ssh-status" role="status"></p>
       <footer class="git-ssh-form-actions">
         ${saved ? '<button type="button" class="credential-btn secondary" data-service-delete>删除</button>' : ''}
         <button type="button" class="credential-btn secondary" data-service-close>取消</button>
-        <button type="submit" class="credential-btn primary">保存</button>
+        ${orphan ? '' : '<button type="submit" class="credential-btn primary">保存</button>'}
       </footer>
     </form>`;
   const form = dialog.querySelector('form'), status = dialog.querySelector('.git-ssh-status');
+  // 地址变了就必须重新输入密码，旧密码不跟着 MCP 换地址。
+  const syncRebind = () => {
+    const notice = form.querySelector('[data-service-rebind]'), secret = form.elements.secret;
+    const moved = !!saved && !orphan && form.elements.origin.value !== saved.origin;
+    notice.hidden = !moved;
+    notice.querySelector('span').textContent = moved ? lfT(`MCP 地址已从 ${saved.origin} 变为 ${form.elements.origin.value}。确认这个 MCP 可信后，重新输入${basic ? '密码' : '令牌'}再保存。`, `The MCP address changed from ${saved.origin} to ${form.elements.origin.value}. If you trust this MCP, enter the ${basic ? 'password' : 'token'} again and save.`) : '';
+    if (secret) { secret.required = !saved || moved; secret.placeholder = secret.required ? '' : lfT('留空保留现有值', 'Leave blank to keep the current value'); }
+  };
+  form.elements.origin.addEventListener('change', syncRebind);
   const run = async (method, path, body) => {
     status.textContent = '';
     form.querySelectorAll('button').forEach(button => { button.disabled = true; });
@@ -158,5 +168,6 @@ function openServiceCredential(user, kind, saved, decl, onChange) {
   document.body.append(dialog);
   dialog.showModal();
   hydrateCredentialIcons(dialog);
+  syncRebind();
   [...form.querySelectorAll('input:not([readonly]),select')].find(el => !el.value || el.name === 'secret')?.focus();
 }

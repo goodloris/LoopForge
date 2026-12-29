@@ -41,8 +41,10 @@ func TestServiceCredentialsSettingsAndBinding(t *testing.T) {
 	if err := f.s.DB.Table("user_service_credentials").Select("ciphertext").Where("user_id = ?", f.user.ID).Scan(&stored).Error; err != nil || stored == "" || strings.Contains(stored, secret) {
 		t.Fatalf("stored secret not sealed: %q %v", stored, err)
 	}
-	// A blank secret keeps the stored one while the username changes.
+	// A blank secret keeps the stored one while the username changes,
+	// but never follows the credential to another address.
 	put(map[string]any{"kind": "jira", "origin": "https://jira.example", "username": "alice2"}, http.StatusOK)
+	put(map[string]any{"kind": "jira", "origin": "https://other.example", "username": "alice2"}, http.StatusBadRequest)
 
 	server := domain.MCPServerDefinition{ID: "jira", Name: "jira", Transport: "http", URL: "https://jira.example/mcp", AuthType: "credential", CredentialKind: "jira", CredentialScheme: "basic"}
 	bound, err := bindAssistantMCP(f.s, server, f.user)

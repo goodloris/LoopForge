@@ -1,4 +1,5 @@
-window.LF_I18N_EN={"MCP 选择「个人服务凭据」认证时，用你自己的账号访问该服务。凭据加密保存，只发送给绑定的 MCP 地址。":"When an MCP uses personal service credential authentication, it reaches the service with your own account. Credentials are stored encrypted and only sent to the MCP address they are bound to.",
+window.LF_I18N_EN={"已经没有 MCP 使用这个名称，这份凭据不会再被发送，可以删除。":"No MCP uses this name any more, so this credential is never sent; you can delete it.",
+"MCP 选择「个人服务凭据」认证时，用你自己的账号访问该服务。凭据加密保存，只发送给绑定的 MCP 地址。":"When an MCP uses personal service credential authentication, it reaches the service with your own account. Credentials are stored encrypted and only sent to the MCP address they are bound to.",
 "这是 MCP 服务的接入地址，通常不是你平时打开该系统的网址。凭据只会发给这个地址（协议、主机、端口）。":"This is the MCP server's endpoint, usually not the address you open the system at. The credential is only sent to this address (protocol, host and port).",
 "多个 MCP 使用这个名称但地址不同，一份凭据只能绑定其中一个。":"Several MCP servers use this name at different addresses; one credential can be bound to only one of them.",
 "加密保存，保存后不再显示，调用时原样发给上面的地址；非 HTTPS 地址会明文传输。智能体运行时能读到 MCP 配置中的认证头，请只用于可信的 MCP。":"Stored encrypted and not shown again. It is sent as is to the address above, in plain text if that address is not HTTPS. Agents can read the authorization header in the MCP configuration at run time, so use it only with MCP servers you trust.",

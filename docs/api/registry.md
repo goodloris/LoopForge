@@ -134,6 +134,7 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
 - `credentialKind` 是凭据名称（小写字母、数字、`.`、`_`、`-`），每个用户在「个人设置 → 服务凭据」保存同名凭据（`GET/PUT /api/users/{id}/service-credentials`、`DELETE …/{kind}`，只有本人可读写，响应不含密码或令牌）。
 - `credentialScheme` 为 `bearer`（默认，`Authorization: Bearer <令牌>`）或 `basic`（用户名 + 密码，平台生成 `Authorization: Basic base64(用户名:密码)`）。
 - 凭据保存时绑定服务地址（`scheme://host[:port]`），只注入到 URL 同源的 MCP；同名但地址不同的 MCP 拿不到凭据，调用报错。
+- 绑定地址只能从声明该名称的 MCP 地址中选择，个人设置里不能手填。MCP 地址变更后需重新输入密码或令牌才能绑定到新地址（接口在地址变化且 `secret` 为空时返回 400）。
 - 密码或令牌用 `AGENTFLOW_CREDENTIAL_KEYS` 密钥环加密存在 `user_service_credentials`，AAD 绑定用户、凭据名称、地址和用户名；未配置密钥时保存返回 503。每次调用实时读取，修改后无需重启。
 - 聊天（Main Bot）、MCP 探测和在平台主机上执行的 LOOP 节点使用调用者或需求责任人的凭据。远程执行机暂不支持，节点会报“需要已保存的凭据”。
 - 注入后的认证头会写进沙箱内的 MCP 配置，智能体可读取，与 `github-token` 一致；只对可信的 MCP 使用。
