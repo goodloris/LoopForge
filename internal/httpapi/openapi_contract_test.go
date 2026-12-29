@@ -35,6 +35,7 @@ func TestOpenAPIDocumentsGoFields(t *testing.T) {
 		{goType: reflect.TypeOf(domain.IssueFieldChange{}), pointer: "#/components/schemas/IssueFieldChange"},
 		{goType: reflect.TypeOf(issueWriteRequest{}), pointer: "#/components/requestBodies/Issue/content/application~1json/schema"},
 		{goType: reflect.TypeOf(domain.Project{}), pointer: "#/components/schemas/Project"},
+		{goType: reflect.TypeOf(domain.ServiceCredential{}), pointer: "#/components/schemas/ServiceCredential"},
 		{goType: reflect.TypeOf(domain.SOPPlaybook{}), pointer: "#/components/schemas/SOPPlaybook"},
 		{goType: reflect.TypeOf(domain.RunEvalPolicy{}), pointer: "#/components/schemas/RunEvalPolicy"},
 		{goType: reflect.TypeOf(domain.RunEvalDimension{}), pointer: "#/components/schemas/RunEvalDimension"},

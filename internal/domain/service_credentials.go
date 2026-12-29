@@ -1,0 +1,86 @@
+package domain
+
+import (
+	"encoding/base64"
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// MCP credential schemes. The scheme belongs to the MCP definition: it says
+// how the platform turns a user's saved service credential into the
+// Authorization header. Empty means bearer (the original behaviour).
+const (
+	MCPCredentialSchemeBearer = "bearer"
+	MCPCredentialSchemeBasic  = "basic"
+)
+
+var serviceCredentialKindPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// ServiceCredential is one user's credential for an external service that
+// HTTP MCP servers declare with AuthType "credential" and CredentialKind.
+// Origin pins it to the MCP server it may be sent to, so a different MCP
+// reusing the same kind cannot receive it. Secret is never returned by the
+// HTTP API.
+type ServiceCredential struct {
+	Kind      string    `json:"kind"`
+	Origin    string    `json:"origin"`
+	Username  string    `json:"username,omitempty"`
+	Secret    string    `json:"secret,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+}
+
+// NormalizeServiceCredentialKind lowercases and checks a credential kind.
+func NormalizeServiceCredentialKind(kind string) (string, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if !serviceCredentialKindPattern.MatchString(kind) {
+		return "", fmt.Errorf("凭据名称只能包含小写字母、数字、点、下划线和连字符，最多 64 个字符")
+	}
+	return kind, nil
+}
+
+// ServiceOrigin reduces an http(s) URL to scheme://host[:port], lowercased and
+// without the default port. Both the MCP URL and the saved credential go
+// through it, so they compare equal exactly when they address the same server.
+func ServiceOrigin(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil {
+		return "", fmt.Errorf("服务地址必须是 http(s):// 开头的完整地址，且不能包含用户名或密码")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("服务地址只支持 http 或 https")
+	}
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return scheme + "://" + host, nil
+}
+
+// AuthorizationHeader renders the credential for scheme. Basic is the
+// standard base64("username:secret") with no trailing newline.
+func (c ServiceCredential) AuthorizationHeader(scheme string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(scheme)) {
+	case "", MCPCredentialSchemeBearer:
+		if c.Secret == "" {
+			return "", fmt.Errorf("凭据 %s 缺少令牌", c.Kind)
+		}
+		return "Bearer " + c.Secret, nil
+	case MCPCredentialSchemeBasic:
+		if c.Username == "" || c.Secret == "" {
+			return "", fmt.Errorf("凭据 %s 需要用户名和密码", c.Kind)
+		}
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(c.Username+":"+c.Secret)), nil
+	default:
+		return "", fmt.Errorf("不支持的凭据格式 %q", scheme)
+	}
+}

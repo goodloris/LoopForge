@@ -1437,6 +1437,63 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/User"
+  /api/users/{id}/service-credentials:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      tags: [Users]
+      operationId: listOwnServiceCredentials
+      summary: List the current user's service credentials (no secrets)
+      responses:
+        "200":
+          description: Service credentials
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ServiceCredential"}
+    put:
+      tags: [Users]
+      operationId: saveOwnServiceCredential
+      summary: Create or replace one service credential of the current user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ServiceCredential"}
+      responses:
+        "200":
+          description: Service credentials after the change
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ServiceCredential"}
+  /api/users/{id}/service-credentials/{kind}:
+    delete:
+      tags: [Users]
+      operationId: deleteOwnServiceCredential
+      summary: Delete one service credential of the current user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+        - name: kind
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: Service credentials after the change
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ServiceCredential"}
   /api/users/{id}/credentials:
     put:
       tags: [Users]
@@ -6112,8 +6169,20 @@ components:
         installScript: {type: string}
         workingDirectory: {type: string}
         pathEntries: {type: array, items: {type: string}}
-        authType: {type: string, enum: ["", github-token]}
+        authType: {type: string, enum: ["", github-token, credential], description: "credential binds the caller's saved service credential named by credentialKind as the Authorization header"}
+        credentialKind: {type: string, description: "Service credential name each user saves in personal settings (authType credential)"}
+        credentialScheme: {type: string, enum: ["", bearer, basic], description: "How the credential is sent: bearer (default) or basic (username and password)"}
         timeoutSec: {type: integer}
+    ServiceCredential:
+      type: object
+      description: A user's credential for credential-authenticated HTTP MCP servers. It is only sent to MCP servers whose URL has the saved origin. The secret is write-only.
+      required: [kind, origin]
+      properties:
+        kind: {type: string, description: "Matches MCP credentialKind; lowercase letters, digits, dot, underscore and hyphen"}
+        origin: {type: string, description: "MCP server address the credential is bound to; stored as scheme://host[:port]"}
+        username: {type: string, description: "Required by MCP servers with credentialScheme basic"}
+        secret: {type: string, writeOnly: true, description: "Password or token. Blank on update keeps the stored one"}
+        updatedAt: {type: string, format: date-time, readOnly: true}
     SandboxProfile:
       type: object
       required: [id, name, projectId, driver]

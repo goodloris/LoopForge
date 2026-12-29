@@ -920,6 +920,7 @@ function credentialPanelHTML(user){
       <button type="button" class="button ghost small" data-credential-check-workflow>${lfT('到流程模板检查运行条件','Check run requirements in templates')}</button>
     </div>
     ${CREDENTIAL_GROUPS.map(group=>credentialGroupHTML(group,user)).join('')}
+    ${typeof serviceCredentialsSectionHTML==='function'?serviceCredentialsSectionHTML():''}
     ${hasCLI?credentialDefaultsPlaceholderHTML():''}
   </div>`;
 }
@@ -1155,6 +1156,7 @@ function renderCredentialPanel(){
   credentialMenuReady(panel);
   hydrateCredentialIcons(panel);
   void loadCredentialGitRows(panel,user);
+  if(typeof loadServiceCredentialRows==='function')void loadServiceCredentialRows(panel,user);
   void loadCredentialDefaults(panel);
 }
 function renderCredentialGitGroup(panel=$('#credentialPanel'),user=credentialUser()){

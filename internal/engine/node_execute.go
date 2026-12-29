@@ -1279,6 +1279,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			boundAssets, skipped, bindErr := runtime.PrepareMCPServers(assets, runtime.MCPTarget{
 				GitHTTPCredentials:  gitCredentials.GitHTTPCredentials,
 				ExtraCredentials:    gitCredentials.Extra,
+				ServiceCredentials:  gitCredentials.ServiceCredentials,
 				RequireCredentials:  true,
 				SSHRepositoriesOnly: len(repositories) > 0 && len(sshRepositoryURLs(repositories)) == len(repositories),
 			})
