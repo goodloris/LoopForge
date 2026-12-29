@@ -1255,6 +1255,16 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			task.Invocation.GitHTTPUserID = 0
 			c.Header("Cache-Control", "no-store")
 		}
+		if task.Invocation != nil && task.Invocation.ServiceCredentialUserID > 0 {
+			if runner.SupportsServiceCredentials() {
+				all := h.repo.ServiceCredentialSecrets(task.Invocation.ServiceCredentialUserID)
+				task.Invocation.ServiceCredentials = domain.NeededServiceCredentials(all, task.Invocation.Assets.MCPServers, task.Invocation.MCPCallServers)
+				if task.Invocation.ServiceCredentials != nil {
+					c.Header("Cache-Control", "no-store")
+				}
+			}
+			task.Invocation.ServiceCredentialUserID = 0
+		}
 		c.JSON(http.StatusOK, map[string]any{"task": resolveRunnerTaskSandbox(task, runner.OS)})
 	}
 	deadline := time.Now().Add(runnerLongPollTimeout())

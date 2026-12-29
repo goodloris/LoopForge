@@ -100,6 +100,9 @@ type RunCredentials struct {
 	// in-memory sandbox handle and is never serialized into domain objects,
 	// run-context.json, or workspace files.
 	Extra map[string]string `json:"-"`
+	// ServiceCredentials are the user's saved service credentials (by kind)
+	// for credential-authenticated MCP servers. In-memory only, like Extra.
+	ServiceCredentials map[string]domain.ServiceCredential `json:"-"`
 	// Feishu travels with the command to the execution machine like
 	// GitSSHHostKeys (authenticated control connection only).
 	Feishu FeishuCredential `json:",omitempty"`

@@ -492,7 +492,7 @@ func mcpCallInvoke(args []string) error {
 	}
 	if strings.EqualFold(strings.TrimSpace(server.Transport), "http") && strings.TrimSpace(server.AuthType) != "" && authorizationHeader(server.Headers) == "" {
 		if strings.EqualFold(strings.TrimSpace(server.AuthType), MCPAuthCredential) {
-			return fmt.Errorf("MCP %s 需要凭证 %q：请先在个人凭证中配置", server.Name, server.CredentialKind)
+			return fmt.Errorf("MCP %s 需要服务凭据 %q：请在「个人设置 → 服务凭据」中配置", server.Name, server.CredentialKind)
 		}
 		return fmt.Errorf("MCP %s 需要 GitHub Git Token：请先在个人凭证中配置", server.Name)
 	}
@@ -568,7 +568,7 @@ func mcpCallTools(args []string) error {
 	}
 	if strings.EqualFold(strings.TrimSpace(server.Transport), "http") && strings.TrimSpace(server.AuthType) != "" && authorizationHeader(server.Headers) == "" {
 		if strings.EqualFold(strings.TrimSpace(server.AuthType), MCPAuthCredential) {
-			return fmt.Errorf("MCP %s 需要凭证 %q：请先在个人凭证中配置", server.Name, server.CredentialKind)
+			return fmt.Errorf("MCP %s 需要服务凭据 %q：请在「个人设置 → 服务凭据」中配置", server.Name, server.CredentialKind)
 		}
 		return fmt.Errorf("MCP %s 需要 GitHub Git Token：请先在个人凭证中配置", server.Name)
 	}

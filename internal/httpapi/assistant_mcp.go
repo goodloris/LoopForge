@@ -530,9 +530,17 @@ func bindAssistantMCP(st *repo.Store, server domain.MCPServerDefinition, user do
 	// Credential-authenticated MCP servers resolve the responsible user's
 	// saved credential (RunCredentials.Extra) here — this entry point serves
 	// both tool discovery and actual calls.
-	bundle, _, credErr := runtime.BindCredentialMCPHeaders(bundle, runtime.ExtraRunCredentials(user.ID), true)
+	var service map[string]domain.ServiceCredential
+	if st != nil {
+		service = st.ServiceCredentialSecrets(user.ID)
+	}
+	bundle, _, credErr := runtime.BindServiceCredentialMCPHeaders(bundle, service, runtime.ExtraRunCredentials(user.ID), true)
 	if credErr != nil {
 		return domain.MCPServerDefinition{}, credErr
+	}
+	if credential, ok := service[strings.ToLower(strings.TrimSpace(server.CredentialKind))]; ok && strings.EqualFold(server.AuthType, runtime.MCPAuthCredential) {
+		// A remote may echo the credential back; keep it out of assistant output.
+		gitSecretRedactions.add(credential.Username, credential.Secret)
 	}
 	if len(bundle.MCPServers) == 0 {
 		return domain.MCPServerDefinition{}, fmt.Errorf("MCP %s 未绑定任何凭证", server.Name)

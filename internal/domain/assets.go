@@ -91,12 +91,16 @@ type MCPServerDefinition struct {
 	PathEntries      []string          `json:"pathEntries,omitempty"`
 	FileRefs         []MCPFileRef      `json:"fileRefs,omitempty"`
 	AuthType         string            `json:"authType,omitempty"` // empty, github-token, credential
-	// CredentialKind names the platform-managed credential (RunCredentials.Extra
-	// key) bound as the Authorization Bearer header when AuthType is
-	// "credential". The stored asset never holds the secret itself.
-	CredentialKind string    `json:"credentialKind,omitempty"`
-	TimeoutSec     int       `json:"timeoutSec"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	// CredentialKind names the credential bound as the Authorization header
+	// when AuthType is "credential": the caller's saved service credential of
+	// that kind, else a deployment-registered RunCredentials.Extra entry. The
+	// stored asset never holds the secret itself.
+	CredentialKind string `json:"credentialKind,omitempty"`
+	// CredentialScheme is how the credential is rendered: "bearer" (default)
+	// or "basic" (username and password).
+	CredentialScheme string    `json:"credentialScheme,omitempty"`
+	TimeoutSec       int       `json:"timeoutSec"`
+	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
 type MCPFileRef struct {
@@ -488,6 +492,13 @@ func validateMCPAuth(v MCPServerDefinition) error {
 		if strings.TrimSpace(v.CredentialKind) == "" {
 			return fmt.Errorf("credential authentication requires credentialKind")
 		}
+		switch strings.TrimSpace(v.CredentialScheme) {
+		case "", MCPCredentialSchemeBearer, MCPCredentialSchemeBasic:
+		default:
+			return fmt.Errorf("credentialScheme must be bearer or basic")
+		}
+	} else if strings.TrimSpace(v.CredentialScheme) != "" {
+		return fmt.Errorf("credentialScheme requires credential authentication")
 	}
 	if v.AuthType == "github-token" {
 		for key := range v.Headers {

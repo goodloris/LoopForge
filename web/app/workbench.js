@@ -920,6 +920,7 @@ function credentialPanelHTML(user){
       <button type="button" class="button ghost small" data-credential-check-workflow>${lfT('到流程模板检查运行条件','Check run requirements in templates')}</button>
     </div>
     ${CREDENTIAL_GROUPS.map(group=>credentialGroupHTML(group,user)).join('')}
+    ${typeof serviceCredentialsSectionHTML==='function'?serviceCredentialsSectionHTML():''}
     ${hasCLI?credentialDefaultsPlaceholderHTML():''}
   </div>`;
 }
@@ -930,7 +931,7 @@ function credentialConfiguredCount(user){
   const otherHosts=credentialUI().gitHttpOtherHosts;
   const count=CREDENTIAL_KINDS.filter(kind=>kind.key==='gitHttpCredentials'
     ?otherHosts??(credentialConfigured(kind,user)&&!user.gitHubCredentialConfigured)
-    :credentialConfigured(kind,user)).length;
+    :credentialConfigured(kind,user)).length+(credentialUI().serviceCredentialCount?1:0);
   if(!count)return lfT('尚未保存个人凭据','No personal credentials saved yet');
   return lfT(`已保存 ${count} 类个人凭据`,`${count} personal credential ${count===1?'type':'types'} saved`);
 }
@@ -1155,6 +1156,7 @@ function renderCredentialPanel(){
   credentialMenuReady(panel);
   hydrateCredentialIcons(panel);
   void loadCredentialGitRows(panel,user);
+  if(typeof loadServiceCredentialRows==='function')void loadServiceCredentialRows(panel,user);
   void loadCredentialDefaults(panel);
 }
 function renderCredentialGitGroup(panel=$('#credentialPanel'),user=credentialUser()){

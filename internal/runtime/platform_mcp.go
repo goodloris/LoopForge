@@ -18,6 +18,10 @@ type MCPTarget struct {
 	// credentials (RunCredentials.Extra) for MCP servers authenticated with
 	// AuthType "credential".
 	ExtraCredentials map[string]string
+	// ServiceCredentials carries the responsible user's saved service
+	// credentials (by kind) for the same servers; see
+	// BindServiceCredentialMCPHeaders.
+	ServiceCredentials map[string]domain.ServiceCredential
 	// RequireCredentials fails when a credential-authenticated MCP has no
 	// token. Agent invocations require it; scripts and gates bind
 	// opportunistically.
@@ -52,7 +56,7 @@ func PrepareMCPServers(assets domain.AgentAssetBundle, target MCPTarget) (domain
 	if githubErr != nil {
 		return assets, nil, githubErr
 	}
-	assets, credDropped, credErr := BindCredentialMCPHeaders(assets, target.ExtraCredentials, target.RequireCredentials)
+	assets, credDropped, credErr := BindServiceCredentialMCPHeaders(assets, target.ServiceCredentials, target.ExtraCredentials, target.RequireCredentials)
 	if credErr != nil {
 		return assets, nil, credErr
 	}

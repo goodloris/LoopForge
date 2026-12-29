@@ -1017,7 +1017,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		if len(servers) == 0 {
 			servers = task.Invocation.Assets.MCPServers
 		}
-		bound, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers, MCPFiles: task.Invocation.Assets.MCPFiles}, d.mcpTarget(false, task.Invocation.GitHTTPCredentials))
+		bound, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers, MCPFiles: task.Invocation.Assets.MCPFiles}, d.invocationMCPTarget(false, task.Invocation))
 		if err := runtime.ProvisionMCPAssets(ctx, sandbox, workspace, bound, nil); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("provision MCP: %v", err)}
 		}
@@ -1058,6 +1058,17 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 
 // mcpTarget addresses platform-served MCP servers through this runner's own
 // server URL, the one platform address known to be reachable from here.
+// invocationMCPTarget is mcpTarget with the invocation's hydrated Git HTTPS
+// and service credentials.
+func (d *Daemon) invocationMCPTarget(requireCredentials bool, inv *domain.RunnerInvocation) runtime.MCPTarget {
+	if inv == nil {
+		return d.mcpTarget(requireCredentials)
+	}
+	target := d.mcpTarget(requireCredentials, inv.GitHTTPCredentials)
+	target.ServiceCredentials = inv.ServiceCredentials
+	return target
+}
+
 func (d *Daemon) mcpTarget(requireCredentials bool, hostCredentials ...map[string]domain.GitHTTPExecutionCredential) runtime.MCPTarget {
 	var credentials map[string]domain.GitHTTPExecutionCredential
 	if len(hostCredentials) > 0 {
@@ -1151,7 +1162,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if task.Sandbox != nil {
 		driver = task.Sandbox.Profile.Driver
 	}
-	target := d.mcpTarget(true, inv.GitHTTPCredentials)
+	target := d.invocationMCPTarget(true, inv)
 	sshRepoCount := len(inv.GitSSHRemotes())
 	target.SSHRepositoriesOnly = sshRepoCount > 0 && sshRepoCount == max(len(inv.Repositories), 1)
 	boundAssets, _, err := runtime.PrepareMCPServers(inv.Assets, target)
@@ -1274,7 +1285,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		if len(servers) == 0 {
 			servers = boundAssets.MCPServers
 		} else {
-			gateAssets, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers}, d.mcpTarget(false, inv.GitHTTPCredentials))
+			gateAssets, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers}, d.invocationMCPTarget(false, inv))
 			servers = gateAssets.MCPServers
 		}
 		mcpEnv, mcpErr := runtime.ScriptMCPEnvironment(ctx, sandbox, workspace, servers)
@@ -1780,8 +1791,8 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 // RunnerVersionUpstreamV046Sync (0.18.0) includes upstream v0.4.6's runner
 // (through RunnerVersionDockerExit, 0.13.8) and every fork-only capability:
 // Feishu (0.14.0), the session reclaim proof (0.14.1), compose previews
-// (0.14.2) and preview credentials (0.17.1).
-var runnerVersion = domain.RunnerVersionUpstreamV046Sync
+// (0.14.2), preview credentials (0.17.1) and service credentials (0.18.1).
+var runnerVersion = domain.RunnerVersionServiceCredentials
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

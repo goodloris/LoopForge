@@ -229,6 +229,17 @@ const RunnerVersionPreviewCredentials = "0.17.1"
 // fork-only 0.14.x and 0.17.1 ones.
 const RunnerVersionUpstreamV046Sync = "0.18.0"
 
+// RunnerVersionServiceCredentials is the first runner that binds the
+// responsible user's service credentials into credential-authenticated MCP
+// servers. It is fork-only and builds on RunnerVersionUpstreamV046Sync.
+const RunnerVersionServiceCredentials = "0.18.1"
+
+// SupportsServiceCredentials reports whether the runner binds service
+// credentials; older runners are never sent them.
+func (r Runner) SupportsServiceCredentials() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionServiceCredentials)
+}
+
 // PreviewCredentialsUnsupportedReason is the hint shown when a deploy with a
 // preview credential targets a runner that cannot inject it; empty when it can.
 // A preview host that reports its edge status (--preview-host) must also have
@@ -903,6 +914,8 @@ func PublicRunnerTask(task RunnerTask) RunnerTask {
 	copyInvocation.GitSSHKeys = nil
 	copyInvocation.GitHTTPUserID = 0
 	copyInvocation.GitHTTPCredentials = nil
+	copyInvocation.ServiceCredentialUserID = 0
+	copyInvocation.ServiceCredentials = nil
 	if copyInvocation.Repository != nil {
 		copyRepository := publicRunnerRepository(*copyInvocation.Repository)
 		copyInvocation.Repository = &copyRepository
@@ -1010,6 +1023,11 @@ type RunnerInvocation struct {
 	// authenticated claim/control dispatch and never persisted in the task.
 	GitHTTPUserID      int64                                 `json:"gitHttpUserId,omitempty"`
 	GitHTTPCredentials map[string]GitHTTPExecutionCredential `json:"gitHttpCredentials,omitempty"`
+	// Like GitHTTPUserID: only the user id is queued, and the user's service
+	// credentials (by kind) are hydrated on authenticated claim or workspace
+	// control dispatch for credential-authenticated MCP servers.
+	ServiceCredentialUserID int64                        `json:"serviceCredentialUserId,omitempty"`
+	ServiceCredentials      map[string]ServiceCredential `json:"serviceCredentials,omitempty"`
 	// The first LOOP Agent may recover a failed automatic checkout. The runner
 	// validates the frozen repository and branch before reporting success.
 	RepositoryPreparationFallback bool `json:"repositoryPreparationFallback,omitempty"`

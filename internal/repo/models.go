@@ -82,6 +82,20 @@ type gitHTTPCredentialRow struct {
 
 func (gitHTTPCredentialRow) TableName() string { return "user_git_http_credentials" }
 
+// serviceCredentialRow is one user's credential for a service reached through
+// credential-authenticated MCP servers. Only Secret is sealed; Username and
+// Origin are shown back to the owner and are bound into the seal's AAD.
+type serviceCredentialRow struct {
+	UserID   int64     `gorm:"primaryKey;autoIncrement:false"`
+	Kind     string    `gorm:"primaryKey;size:64"`
+	Origin   string    `gorm:"size:300;not null"`
+	Username string    `gorm:"size:255;not null;default:''"`
+	Secret   string    `gorm:"column:ciphertext;type:text;not null"`
+	Updated  time.Time `gorm:"column:updated_at;not null"`
+}
+
+func (serviceCredentialRow) TableName() string { return "user_service_credentials" }
+
 type apiTokenRow struct {
 	ID          string     `gorm:"column:id;primaryKey;size:64"`
 	UserID      int64      `gorm:"column:user_id;index:idx_api_tokens_user"`
@@ -954,7 +968,7 @@ func (knowledgeSubmissionRow) TableName() string { return "knowledge_submissions
 // allModels lists every table for the sqlite test schema (AutoMigrate).
 func allModels() []any {
 	return []any{domain.BotUserBinding{}, domain.BotBindingChallenge{}, domain.BotConnection{}, domain.BotConversation{}, domain.BotInteraction{}, notificationBotRow{}, botCredentialRow{}, botNativeSessionRow{}, botPendingDraftRow{}, botChatOriginRow{}, botClarifySessionRow{}, domain.NotificationDelivery{},
-		userRow{}, userIdentityRow{}, userFeishuGrantRow{}, localAccountRow{}, userConfigRow{}, gitSSHKeyRow{}, gitHTTPCredentialRow{}, authIntegrationRow{}, platformCodeBuddyKeyRow{}, apiTokenRow{}, genericTemplateRow{},
+		userRow{}, userIdentityRow{}, userFeishuGrantRow{}, localAccountRow{}, userConfigRow{}, gitSSHKeyRow{}, gitHTTPCredentialRow{}, serviceCredentialRow{}, authIntegrationRow{}, platformCodeBuddyKeyRow{}, apiTokenRow{}, genericTemplateRow{},
 		insightSourceRow{}, insightExecutionRow{},
 		projectRow{}, projectMemberRow{}, projectJoinRequestRow{}, projectCredentialRow{}, repositoryRow{}, businessDomainRow{}, businessDomainAssignmentRow{},
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},

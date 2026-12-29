@@ -258,6 +258,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	}
 	credentials.GitHTTPCredentials = e.repo.GitHTTPCredentialSecrets(context.Background(), userID)
 	credentials.Extra = runtime.ExtraRunCredentials(userID)
+	credentials.ServiceCredentials = e.repo.ServiceCredentialSecrets(userID)
 	credentials.GitSSHKeys = e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs(run.RepositoryContexts()))
 	identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)
 	credentials.GitUserName = identity.name
@@ -265,6 +266,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	scriptAssets, _, _ := runtime.PrepareMCPServers(e.resolveRunScriptMCPAssets(run), runtime.MCPTarget{
 		GitHTTPCredentials: credentials.GitHTTPCredentials,
 		ExtraCredentials:   credentials.Extra,
+		ServiceCredentials: credentials.ServiceCredentials,
 	})
 	credentials.MCPServers = scriptAssets.MCPServers
 	if e.FeishuCredential != nil {

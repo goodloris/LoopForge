@@ -431,6 +431,7 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 	invocation.GitUserName = strings.TrimSpace(gitUserName)
 	invocation.GitUserEmail = strings.TrimSpace(gitUserEmail)
 	invocation.GitHTTPUserID = run.ExecutionContext.ResponsibleUserID
+	invocation.ServiceCredentialUserID = run.ExecutionContext.ResponsibleUserID
 	if strings.TrimSpace(run.Repository.CloneURL) != "" && len(run.Repositories) == 0 {
 		invocation.Repository = &domain.RunnerRepository{
 			RepositoryID:              run.Repository.RepositoryID,

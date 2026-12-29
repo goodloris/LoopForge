@@ -191,7 +191,9 @@ func (d *Daemon) workspaceExecutionSandbox(ctx context.Context, sb runtime.Sandb
 		if len(servers) == 0 {
 			servers = inv.Assets.MCPServers
 		}
-		assets, _, err := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers, MCPFiles: inv.Assets.MCPFiles}, d.mcpTarget(false))
+		target := d.mcpTarget(false)
+		target.ServiceCredentials = inv.ServiceCredentials
+		assets, _, err := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers, MCPFiles: inv.Assets.MCPFiles}, target)
 		if err != nil {
 			return nil, fmt.Errorf("prepare workspace MCP: %w", err)
 		}
