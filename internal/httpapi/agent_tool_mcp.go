@@ -569,7 +569,7 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 	if !agentToolNameAllowed(session.Mode, kind, tool.UpstreamName) && !(kind == "tapd" && tool.UpstreamName == "proxy_execute_tool") {
 		return "", errAgentToolForbidden
 	}
-	if session.Mode == AgentToolAssistant && mcpCallMayWrite(kind, call) {
+	if session.Mode == AgentToolAssistant && mcpToolMayWrite(kind, call, tool.Annotations) {
 		name := mcpCallName(kind, call)
 		if session.ExecMode.ReadOnly {
 			return "", fmt.Errorf("只读模式拒绝可能写入外部系统的 MCP 调用 %s，请到平台页面操作", name)
@@ -748,6 +748,19 @@ var mcpReadWords = []string{"get", "list", "search", "query", "count", "lookup",
 // mcpCallMayWrite treats a call as a write unless its name reads as a read.
 // The approval review is the safety net, so an unknown name such as
 // merge_merge_request is reviewed instead of passing as a read.
+// mcpToolMayWrite prefers the tool's own MCP readOnlyHint annotation, which
+// the server administrators configured, over the name heuristic. TAPD wraps
+// every operation in one proxy tool, so its annotation says nothing.
+func mcpToolMayWrite(kind string, call assistantMCPCall, annotations json.RawMessage) bool {
+	var hint struct {
+		ReadOnly *bool `json:"readOnlyHint"`
+	}
+	if kind != "tapd" && json.Unmarshal(annotations, &hint) == nil && hint.ReadOnly != nil {
+		return !*hint.ReadOnly
+	}
+	return mcpCallMayWrite(kind, call)
+}
+
 func mcpCallMayWrite(kind string, call assistantMCPCall) bool {
 	name := strings.ToLower(mcpCallName(kind, call))
 	if name == "" || clarifyMCPWriteName(name) {
