@@ -24,6 +24,10 @@ type assistantExecMode struct {
 	DeferSOP         bool
 	ConfirmDangerous bool
 	ReviewWrites     bool
+	// BotDrafts marks an IM Bot turn whose sender confirms writes on the
+	// platform page: an external MCP write that needs confirmation becomes a
+	// pending draft instead of waiting for a chat approval card.
+	BotDrafts bool
 	// ReadOnly is the IM Bot read-only policy: platform writes are absent
 	// from the catalog and refused by the gateway (AutoWrite is false),
 	// external MCP calls that may write and workspace tools are refused
@@ -138,7 +142,16 @@ func (h *assistantHandlers) applyAssistantDrafts(ctx context.Context, user domai
 				args["body"] = body
 			}
 		}
-		if result, err := h.dispatchAssistantMCPCall(ctx, user, projectID, assistantMCPCall{Server: "agentflow", Tool: draft.Tool, Arguments: args}); err == nil {
+		call := assistantMCPCall{Server: "agentflow", Tool: draft.Tool, Arguments: args}
+		var err error
+		if draft.Tool == externalMCPDraftTool {
+			call, err = h.externalMCPDraftCall(user, projectID, draft)
+		}
+		var result string
+		if err == nil {
+			result, err = h.dispatchAssistantMCPCall(ctx, user, projectID, call)
+		}
+		if err == nil {
 			applied.Saved = true
 			applied.Result = result
 		} else if assistantExecModeFrom(ctx).DeferSOP && assistantDeferredSOPTool(draft.Tool) {

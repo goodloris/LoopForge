@@ -574,6 +574,9 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 		if session.ExecMode.ReadOnly {
 			return "", fmt.Errorf("只读模式拒绝可能写入外部系统的 MCP 调用 %s，请到平台页面操作", name)
 		}
+		if session.ExecMode.BotDrafts && (!session.ExecMode.AutoWrite || (session.ExecMode.ConfirmDangerous && mcpToolMayDestroy(tool.Annotations))) {
+			return session.holdExternalMCPDraft(call, mcpServerName(h, session, call.Server))
+		}
 		if !session.ExecMode.AutoWrite {
 			if err := h.waitForMCPWriteApproval(ctx, session, name, call); err != nil {
 				return "", err
@@ -748,6 +751,46 @@ var mcpReadWords = []string{"get", "list", "search", "query", "count", "lookup",
 // mcpCallMayWrite treats a call as a write unless its name reads as a read.
 // The approval review is the safety net, so an unknown name such as
 // merge_merge_request is reviewed instead of passing as a read.
+// mcpToolMayDestroy follows the MCP default: a write tool is destructive
+// unless it declares destructiveHint false.
+func mcpToolMayDestroy(annotations json.RawMessage) bool {
+	var hint struct {
+		Destructive *bool `json:"destructiveHint"`
+	}
+	return json.Unmarshal(annotations, &hint) != nil || hint.Destructive == nil || *hint.Destructive
+}
+
+// maxExternalMCPDrafts caps the writes one Bot turn may hold for confirmation.
+const maxExternalMCPDrafts = 5
+
+// holdExternalMCPDraft records the exact call for the sender to confirm and
+// tells the model it has not run.
+func (s *AgentToolSession) holdExternalMCPDraft(call assistantMCPCall, name string) (string, error) {
+	body, err := json.Marshal(externalMCPDraftBody{Server: call.Server, Name: name, Tool: call.Tool, Arguments: assistantMCPCallArguments(call)})
+	if err != nil {
+		return "", fmt.Errorf("外部 MCP 调用参数无效: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.externalDrafts) >= maxExternalMCPDrafts {
+		return "", fmt.Errorf("本轮待确认的外部 MCP 写入已达 %d 个，其余操作没有提交", maxExternalMCPDrafts)
+	}
+	s.externalDrafts = append(s.externalDrafts, assistantDraft{Tool: externalMCPDraftTool, Body: body})
+	return "这次外部系统写入没有执行，已交给发送者在平台页面确认后执行。不要声称已经完成；平台会在回复后附上确认链接。", nil
+}
+
+// takeExternalDrafts returns and clears the held external MCP writes.
+func (s *AgentToolSession) takeExternalDrafts() []assistantDraft {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.externalDrafts
+	s.externalDrafts = nil
+	return out
+}
+
 // mcpToolMayWrite prefers the tool's own MCP readOnlyHint annotation, which
 // the server administrators configured, over the name heuristic. TAPD wraps
 // every operation in one proxy tool, so its annotation says nothing.
