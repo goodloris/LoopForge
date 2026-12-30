@@ -139,12 +139,13 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	} else if tiered {
 		// Routine writes run in this turn; the gateway turns the rest into
 		// drafts the sender confirms, like web confirmation.
-		execMode, approval = assistantExecMode{AutoWrite: true, ConfirmDangerous: true}, AssistantApprovalConfirm
+		execMode, approval = assistantExecMode{AutoWrite: true, ConfirmDangerous: true, BotDrafts: true}, AssistantApprovalConfirm
 		ctx = withBotStartOrigin(ctx, domain.BotChatOrigin{ConfigID: bot.ID, ProjectID: bot.ProjectID, ConversationID: conv.ID, ChatType: conv.ChatType, ChatID: conv.ChatID, SenderID: item.SenderID, UserID: user.ID})
 	} else if confirmWrites {
 		// Writes are blocked in the gateway and come back as drafts that
 		// the bound user confirms on the platform page.
 		execMode, approval = assistantExecModeForApproval(AssistantApprovalConfirm), AssistantApprovalConfirm
+		execMode.BotDrafts = true
 	} else {
 		// Writes run in this turn: runs they start report back to this chat.
 		ctx = withBotStartOrigin(ctx, domain.BotChatOrigin{ConfigID: bot.ID, ProjectID: bot.ProjectID, ConversationID: conv.ID, ChatType: conv.ChatType, ChatID: conv.ChatID, SenderID: item.SenderID, UserID: user.ID})
@@ -161,10 +162,10 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 	req := assistantRequest{ProjectID: bot.ProjectID, Model: model, SessionID: conv.SessionID, ApprovalMode: approval, Messages: messages, language: lang}
 	policy := "直接完成明确的操作，目标不明确时询问。完成后用自然语言回复结果。"
 	if confirmWrites {
-		policy = "当前 Bot 为网页确认模式：查询直接完成；需要修改平台数据时提交操作草稿，不要声称已经完成。平台会把操作摘要和确认链接发给用户，用户在平台页面确认后才执行。用自然语言说明将要做什么。创建需求时：用户点名了 LOOP，先用 workflows_list 查到它，把 workflowId 写进 issues_save；用户点名了代码仓库，先用 repositories_list 查到它，把 repositoryIds 写进 issues_save；没有点名就不填，平台按项目默认 LOOP 和默认仓库绑定，用户可以在确认卡片或确认页更换仓库和 LOOP 并选择创建后立即启动，不要为新需求另外提交 issues_dispatch。启动已有需求用 issues_dispatch；审批、退回等待中的运行用 runs_approve、runs_reject。回复面向聊天用户：不要提工具名、字段名或 workflowId 之类的内部参数，也不要复述确认链接，平台会附上操作清单和确认入口。"
+		policy = "当前 Bot 为网页确认模式：查询直接完成；需要修改平台数据时提交操作草稿，不要声称已经完成；外部 MCP 的写入工具照常调用，平台会自动转成待确认操作。平台会把操作摘要和确认链接发给用户，用户在平台页面确认后才执行。用自然语言说明将要做什么。创建需求时：用户点名了 LOOP，先用 workflows_list 查到它，把 workflowId 写进 issues_save；用户点名了代码仓库，先用 repositories_list 查到它，把 repositoryIds 写进 issues_save；没有点名就不填，平台按项目默认 LOOP 和默认仓库绑定，用户可以在确认卡片或确认页更换仓库和 LOOP 并选择创建后立即启动，不要为新需求另外提交 issues_dispatch。启动已有需求用 issues_dispatch；审批、退回等待中的运行用 runs_approve、runs_reject。回复面向聊天用户：不要提工具名、字段名或 workflowId 之类的内部参数，也不要复述确认链接，平台会附上操作清单和确认入口。"
 	}
 	if tiered {
-		policy = "当前 Bot 为分级确认模式：查询、创建或修改需求、启动 LOOP（issues_dispatch、runs_start）直接调用工具完成，完成后用自然语言说明实际结果。审批、驳回、重试、删除、发布等操作会被平台拦截：把它放入操作草稿，不要声称已经完成，平台会给发送者发确认卡片或确认链接。回复面向聊天用户：不要提工具名、字段名或内部参数。"
+		policy = "当前 Bot 为分级确认模式：查询、创建或修改需求、启动 LOOP（issues_dispatch、runs_start）直接调用工具完成，完成后用自然语言说明实际结果。审批、驳回、重试、删除、发布等操作会被平台拦截：把它放入操作草稿，不要声称已经完成，平台会给发送者发确认卡片或确认链接。外部 MCP 中可能删除或覆盖数据的写入工具照常调用，平台会自动转成待确认操作。回复面向聊天用户：不要提工具名、字段名或内部参数。"
 	}
 	if readOnly {
 		policy = "当前 Bot 为只读模式：只使用只读工具查询项目状态、LOOP 进度和待办；不要尝试修改平台数据或外部系统。用户要求修改时，说明需要到平台页面操作。用自然语言回答。"
@@ -241,6 +242,8 @@ func (h *assistantHandlers) generateBotReply(ctx context.Context, bot domain.Not
 		}
 		if ok && final.Assistant != nil {
 			reply := *final.Assistant
+			// External MCP writes held by the gateway join the model's drafts.
+			reply.Drafts = append(reply.Drafts, session.takeExternalDrafts()...)
 			if len(reply.Drafts) > 0 && readOnly {
 				// Read-only Bots never execute drafts; the user confirms
 				// writes on the platform page.

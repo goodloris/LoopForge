@@ -2282,7 +2282,11 @@ func assistantCLIWorkspace(tempDir string) string {
 }
 
 func (h *assistantHandlers) openAssistantToolSession(ctx context.Context, user domain.User, projectID string, exec assistantExecMode, cancel context.CancelFunc) (*AgentToolSession, agentToolFiles, error) {
-	return startAgentToolSession(ctx, user, projectID, AgentToolAssistant, exec, "", h.assistantHTTPMCPs(projectID, user.ID), cancel, filepath.Join(assistantSessionRoot(user.ID), "mcp-sessions"))
+	session, files, err := startAgentToolSession(ctx, user, projectID, AgentToolAssistant, exec, "", h.assistantHTTPMCPs(projectID, user.ID), cancel, filepath.Join(assistantSessionRoot(user.ID), "mcp-sessions"))
+	if err == nil {
+		(&agentToolGateway{deps: h.deps}).warmUpstreamCatalogs(ctx, session)
+	}
+	return session, files, err
 }
 
 func (h *assistantHandlers) assistantHTTPMCPs(projectID string, userID int64) []domain.MCPServerDefinition {

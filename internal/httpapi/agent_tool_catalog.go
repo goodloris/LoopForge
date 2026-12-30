@@ -504,6 +504,17 @@ func (h *agentToolGateway) upstreamCatalogs(ctx context.Context, session *AgentT
 	return out
 }
 
+// warmUpstreamCatalogs starts a background tools/list for each server whose
+// cached catalog is missing or stale, without waiting. Called when a tool
+// session opens: the CLI takes seconds to start, so a slow upstream (OAuth
+// Metabase answers in about 2s) is cached before the first tools/list and is
+// not hidden by agentToolCatalogBudget in a one-shot Bot or clarify turn.
+func (h *agentToolGateway) warmUpstreamCatalogs(ctx context.Context, session *AgentToolSession) {
+	for _, server := range session.MCPServers {
+		_, _, _ = h.listUpstreamTools(ctx, session, server, 0)
+	}
+}
+
 // listUpstreamTools returns the server's tools from the cache, or waits up to
 // wait for a fetch. A stale cache entry is returned at once and refreshed in
 // the background. pending reports a fetch that is still running.

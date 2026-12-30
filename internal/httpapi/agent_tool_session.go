@@ -114,6 +114,9 @@ type AgentToolSession struct {
 	terminalOnly bool
 	runIDs       []string
 	assets       []domain.AssistantAssetRef
+	// externalDrafts are external MCP writes held for the Bot sender's
+	// confirmation (guarded by mu).
+	externalDrafts []assistantDraft
 	// replyFiles are what Main Bot handed the user this turn: browser
 	// screenshots and workspace files it attached. Tool results never reach
 	// the transcript, so the turn stores these as attachments of its reply.

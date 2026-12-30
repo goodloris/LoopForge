@@ -156,7 +156,7 @@ function mcpNormalizeImportedServer(raw,key=''){
   const args=value.args==null?[]:value.args;if(!Array.isArray(args))throw new Error(`${id}.args 必须是数组`);
   const timeout=Number(value.timeoutSec??value.toolTimeoutSec??60);
   if(!Number.isFinite(timeout)||timeout<0||timeout>600)throw new Error(`${id}.timeoutSec 需在 0–600 之间`);
-  const server={id,name:name||id,description:String(value.description||''),transport,timeoutSec:timeout,url:mcpImportedURL(value.url),authType:String(value.authType||''),...(value.credentialKind?{credentialKind:String(value.credentialKind),credentialScheme:String(value.credentialScheme||'')}:{}),headers:mcpImportStringMap(value.headers,'headers'),command:String(value.command||''),args:args.map(item=>String(item)),installScript:String(value.installScript||''),workingDirectory:String(value.workingDirectory??value.cwd??''),pathEntries:mcpImportStringList(value.pathEntries,'pathEntries'),environment:mcpImportStringMap(value.environment??value.env,'env')};
+  const server={id,name:name||id,description:String(value.description||''),transport,timeoutSec:timeout,url:mcpImportedURL(value.url),authType:String(value.authType||''),...(value.credentialKind?{credentialKind:String(value.credentialKind),credentialScheme:String(value.credentialScheme||''),credentialScopes:String(value.credentialScopes||'')}:{}),headers:mcpImportStringMap(value.headers,'headers'),command:String(value.command||''),args:args.map(item=>String(item)),installScript:String(value.installScript||''),workingDirectory:String(value.workingDirectory??value.cwd??''),pathEntries:mcpImportStringList(value.pathEntries,'pathEntries'),environment:mcpImportStringMap(value.environment??value.env,'env')};
   if(transport==='http'&&!server.url)throw new Error(`${id} 缺少 HTTP URL`);
   if(transport==='stdio'&&!server.command)throw new Error(`${id} 缺少 command`);
   return server;
@@ -181,7 +181,7 @@ function mcpParseJSONText(raw){
 function mcpApplyImportedServer(server){
   const form=$('#customMcpForm');if(!form)return;
   if(!state.editingMCPId)form.elements.id.value=server.id;
-  form.elements.name.value=server.name;form.elements.description.value=server.description;form.elements.transport.value=server.transport;form.elements.timeoutSecHttp.value=server.timeoutSec;form.elements.timeoutSecStdio.value=server.timeoutSec;form.elements.url.value=server.url;form.elements.authType.value=server.authType;form.elements.credentialKind.value=server.credentialKind||'';form.elements.credentialScheme.value=server.credentialScheme==='basic'?'basic':'bearer';mcpSyncAuthType();form.elements.command.value=server.command;form.elements.args.value=server.args.join('\n');form.elements.installScript.value=server.installScript;form.elements.workingDirectory.value=server.workingDirectory;form.elements.pathEntries.value=server.pathEntries.join('\n');
+  form.elements.name.value=server.name;form.elements.description.value=server.description;form.elements.transport.value=server.transport;form.elements.timeoutSecHttp.value=server.timeoutSec;form.elements.timeoutSecStdio.value=server.timeoutSec;form.elements.url.value=server.url;form.elements.authType.value=server.authType;form.elements.credentialKind.value=server.credentialKind||'';form.elements.credentialScheme.value=['basic','oauth'].includes(server.credentialScheme)?server.credentialScheme:'bearer';form.elements.credentialScopes.value=server.credentialScopes||'';mcpSyncAuthType();form.elements.command.value=server.command;form.elements.args.value=server.args.join('\n');form.elements.installScript.value=server.installScript;form.elements.workingDirectory.value=server.workingDirectory;form.elements.pathEntries.value=server.pathEntries.join('\n');
   mcpRenderKV('headers',server.headers);mcpRenderKV('environment',server.environment);mcpSetTransport(server.transport);
 }
 async function importMCPJSONText(text){
@@ -200,7 +200,7 @@ function openCustomMCPModal(item=null,{importConfig=false}={}){
   const form=$('#customMcpForm'),editing=Boolean(item?.id);state.editingMCPId=editing?item.id:'';form.reset();
   const jsonImport=$('#mcpJsonImport');if(jsonImport)jsonImport.open=importConfig;
   form.elements.scope.value=editing?item.scope:state.mcpScope;form.elements.id.value=editing?item.id:'';form.elements.name.value=editing?item.name||'':'';form.elements.transport.value=editing?item.transport||'http':'http';form.elements.description.value=editing?item.description||'':'';form.elements.authType.value=editing?item.authType||'':'';form.elements.timeoutSecHttp.value=editing?item.timeoutSec||60:60;form.elements.timeoutSecStdio.value=editing?item.timeoutSec||60:60;form.elements.url.value=editing?item.url||'':'';form.elements.command.value=editing?item.command||'':'';form.elements.args.value=editing?(item.args||[]).join('\n'):'';form.elements.installScript.value=editing?item.installScript||'':'';form.elements.workingDirectory.value=editing?item.workingDirectory||'':'';form.elements.pathEntries.value=editing?(item.pathEntries||[]).join('\n'):'';
-  form.elements.credentialKind.value=editing?item.credentialKind||'':'';form.elements.credentialScheme.value=editing&&item.credentialScheme==='basic'?'basic':'bearer';mcpSyncAuthType();
+  form.elements.credentialKind.value=editing?item.credentialKind||'':'';form.elements.credentialScheme.value=editing&&['basic','oauth'].includes(item.credentialScheme)?item.credentialScheme:'bearer';form.elements.credentialScopes.value=editing?item.credentialScopes||'':'';mcpSyncAuthType();
   mcpRenderKV('environment',editing?item.environment||{}:{});mcpRenderKV('headers',editing?item.headers||{}:{});mcpSetTransport(form.elements.transport.value);mcpUpdateFileSummary(null,editing?item.fileRefs||[]:[]);
   form.elements.scope.disabled=editing;form.elements.id.disabled=editing;$('#customMcpTitle').textContent=editing?'修改自定义 MCP':'添加自定义 MCP';$('#customMcpSubmit').textContent=editing?'保存修改':'添加 MCP';
   $('#customMcpSubmit').disabled=false;
@@ -216,6 +216,7 @@ function mcpSetTransport(value){
 function mcpSyncAuthType(){
   const form=$('#customMcpForm');if(!form)return;const credential=form.elements.authType.value==='credential';
   form.querySelector('[data-mcp-credential]').hidden=!credential;form.elements.credentialKind.required=credential;
+  form.querySelector('[data-mcp-oauth]').hidden=!credential||form.elements.credentialScheme.value!=='oauth';
   form.querySelectorAll('[data-mcp-bearer],[data-i18n-key="mcp-bearer-help"]').forEach(el=>el.hidden=credential);
 }
 function mcpEditor(kind){return $(kind==='headers'?'#mcpHeadersEditor':'#mcpEnvironmentEditor')}
@@ -231,7 +232,7 @@ function prepareMCPFormHints(){
     try{const text=await file.text();if(revision===mcpFormRevision&&$('#customMcpModal').classList.contains('open'))$('#mcpJsonInput').value=text}
     catch(error){toast(error.message,'err')}
   };
-  form.elements.authType.onchange=mcpSyncAuthType;
+  form.elements.authType.onchange=mcpSyncAuthType;form.elements.credentialScheme.onchange=mcpSyncAuthType;
   const bearer=form.querySelector('[data-mcp-bearer]');
   if(bearer)bearer.onclick=()=>{
     form.elements.authType.value='';mcpSyncAuthType();
@@ -272,7 +273,7 @@ async function saveCustomMCP(e){
   if(transport==='http'&&server.authType==='credential'){
     // The platform binds Authorization from each caller's service credential.
     for(const key of Object.keys(server.headers))if(key.toLowerCase()==='authorization')delete server.headers[key];
-    Object.assign(server,{credentialKind:form.elements.credentialKind.value.trim().toLowerCase(),credentialScheme:form.elements.credentialScheme.value});
+    Object.assign(server,{credentialKind:form.elements.credentialKind.value.trim().toLowerCase(),credentialScheme:form.elements.credentialScheme.value,credentialScopes:form.elements.credentialScheme.value==='oauth'?form.elements.credentialScopes.value.trim().split(/\s+/).filter(Boolean).join(' '):''});
   }
   button.disabled=true;
   button.textContent=editing?lfT('保存中…','Saving…'):lfT('添加中…','Adding…');

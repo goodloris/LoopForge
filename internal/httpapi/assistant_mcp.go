@@ -15,6 +15,7 @@ import (
 	"agentflow/internal/mcpserver"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"agentflow/internal/servicecred"
 )
 
 type assistantAssetObserverKey struct{}
@@ -532,7 +533,7 @@ func bindAssistantMCP(st *repo.Store, server domain.MCPServerDefinition, user do
 	// both tool discovery and actual calls.
 	var service map[string]domain.ServiceCredential
 	if st != nil {
-		service = st.ServiceCredentialSecrets(user.ID)
+		service = servicecred.Fresh(context.Background(), st, user.ID)
 	}
 	bundle, _, credErr := runtime.BindServiceCredentialMCPHeaders(bundle, service, runtime.ExtraRunCredentials(user.ID), true)
 	if credErr != nil {

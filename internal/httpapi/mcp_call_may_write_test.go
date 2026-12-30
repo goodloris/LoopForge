@@ -1,6 +1,9 @@
 package httpapi
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestMCPCallMayWriteClassifiesToolNames(t *testing.T) {
 	cases := []struct {
@@ -86,5 +89,19 @@ func TestMCPCallMayWriteVerbListAndCase(t *testing.T) {
 		if got := mcpCallMayWrite(tc.kind, tc.call); got != tc.want {
 			t.Errorf("mcpCallMayWrite(%q, %+v)=%v, want %v", tc.kind, tc.call, got, tc.want)
 		}
+	}
+}
+
+func TestMCPToolMayWriteHonorsReadOnlyHint(t *testing.T) {
+	read, write := json.RawMessage(`{"readOnlyHint":true}`), json.RawMessage(`{"readOnlyHint":false}`)
+	if mcpToolMayWrite("", assistantMCPCall{Tool: "browse_data"}, read) || !mcpToolMayWrite("", assistantMCPCall{Tool: "browse_data"}, nil) {
+		t.Fatal("browse_data: hint ignored")
+	}
+	if !mcpToolMayWrite("", assistantMCPCall{Tool: "get_report"}, write) {
+		t.Fatal("explicit readOnlyHint false must be reviewed")
+	}
+	proxy := wrapClarifyTAPDCall(assistantMCPCall{Tool: "stories_update"})
+	if !mcpToolMayWrite("tapd", proxy, read) {
+		t.Fatal("tapd proxy hint must not hide the inner write")
 	}
 }

@@ -13,9 +13,10 @@ function serviceCredentialDeclarations(servers) {
   for (const server of servers || []) {
     if (server.authType !== 'credential' || !server.credentialKind) continue;
     const kind = String(server.credentialKind).trim().toLowerCase();
-    const item = out.get(kind) || {kind, scheme:server.credentialScheme || 'bearer', origins:new Map()};
+    const item = out.get(kind) || {kind, scheme:server.credentialScheme || 'bearer', origins:new Map(), ids:new Map()};
     const origin = serviceCredentialOrigin(server.url);
     if (origin) item.origins.set(origin, [...(item.origins.get(origin) || []), server.name || server.id]);
+    if (origin && !item.ids.has(origin)) item.ids.set(origin, server.id);
     out.set(kind, item);
   }
   return out;
@@ -34,7 +35,7 @@ function serviceCredentialsSectionHTML() {
 function serviceCredentialUsage(item, decl) {
   if (!decl?.origins.size) return lfT('没有 MCP 使用', 'Not used by any MCP');
   const names = [...decl.origins.values()].flat(), list = names.join(', ');
-  if (item && !decl.origins.has(item.origin)) return lfT('MCP 地址已变更，需重新输入密码或令牌后保存', 'The MCP address changed; enter the password or token again and save');
+  if (item && !decl.origins.has(item.origin)) return decl.scheme === 'oauth' ? lfT('MCP 地址已变更，需重新连接', 'The MCP address changed; connect again') : lfT('MCP 地址已变更，需重新输入密码或令牌后保存', 'The MCP address changed; enter the password or token again and save');
   const reached = item ? decl.origins.get(item.origin) || [] : [];
   const missed = names.filter(name => !reached.includes(name));
   if (decl.origins.size === 1) return lfT(`用于 ${names.join('、')}`, `Used by ${list}`);
@@ -62,7 +63,7 @@ async function loadServiceCredentialRows(panel, user) {
   }
   host.innerHTML = kinds.map(kind => {
     const item = byKind.get(kind), decl = declared.get(kind);
-    const detail = item ? `${escapeHTML(item.origin)}${item.username ? ' · ' + escapeHTML(item.username) : ''}` : lfT('未配置', 'Not configured');
+    const detail = item ? `${escapeHTML(item.origin)}${item.format === 'oauth' ? ' · ' + lfT('已授权连接', 'Connected') : item.username ? ' · ' + escapeHTML(item.username) : ''}` : lfT('未配置', 'Not configured');
     return `<div class="credential-row${item ? ' is-configured' : ''}"><div class="credential-row-main">
       ${credentialLogo({icon:'key'})}<div class="credential-row-who"><b data-i18n-skip>${escapeHTML(kind)}</b><small><span data-i18n-skip>${detail} · ${escapeHTML(serviceCredentialUsage(item, decl))}</span></small></div>
       <div class="credential-row-end"><button type="button" class="credential-btn ghost credential-row-link" aria-haspopup="dialog" data-service-credential="${escapeHTML(kind)}">${item ? lfT('编辑', 'Edit') : lfT('配置', 'Configure')}${credentialGlyph('chevron-right', 14)}</button></div>
@@ -110,6 +111,7 @@ function openServiceCredential(user, kind, saved, decl, onChange) {
   const endpoint = `/api/users/${encodeURIComponent(user.id)}/service-credentials`;
   const basic = (decl?.scheme || (saved?.username ? 'basic' : 'bearer')) === 'basic';
   const orphan = !decl?.origins.size;
+  const oauth = (decl?.scheme || (saved?.format === 'oauth' ? 'oauth' : '')) === 'oauth';
   const dialog = document.createElement('dialog');
   dialog.id = 'serviceCredentialDialog';
   dialog.className = 'git-ssh-dialog';
@@ -119,24 +121,25 @@ function openServiceCredential(user, kind, saved, decl, onChange) {
       <h2 id="serviceCredentialTitle">服务凭据 · ${escapeHTML(kind)}</h2>
       <button type="button" class="credential-btn ghost icon" data-service-close aria-label="关闭">${credentialGlyph('close', 16)}</button>
     </header>
-    <p class="git-ssh-description"><span>${basic ? '平台按 HTTP Basic 认证发送用户名和密码。' : '平台按 Bearer 令牌发送。'}</span> <span>调用时以你的身份访问该服务，修改后下一次调用即生效。</span></p>
+    <p class="git-ssh-description">${oauth ? '<span>点「连接」后在浏览器里登录该服务并同意授权，平台加密保存访问令牌并自动续期。</span> <span>调用时以你的身份访问该服务，权限不超过你在该服务里的权限。</span>' : `<span>${basic ? '平台按 HTTP Basic 认证发送用户名和密码。' : '平台按 Bearer 令牌发送。'}</span> <span>调用时以你的身份访问该服务，修改后下一次调用即生效。</span>`}</p>
     <form class="git-ssh-key-form">
       ${serviceCredentialOriginField(saved, decl)}
       <div class="credential-note is-warn" data-service-rebind hidden>${credentialGlyph('alert', 14)}<span></span></div>
-      ${orphan ? '' : `${basic ? credentialFieldHTML({label:'用户名', name:'username', type:'text', value:saved?.username || '', placeholder:'登录用户名', hint:null}) : ''}
+      ${orphan || !oauth ? '' : `<p class="git-ssh-description" data-service-oauth-status>${saved?.format === 'oauth' ? lfT('已授权连接。授权失效或要换账号时，点「重新连接」。', 'Connected. Click “Reconnect” if the authorization expires or to switch accounts.') : lfT('尚未连接。', 'Not connected yet.')}</p>`}
+      ${orphan || oauth ? '' : `${basic ? credentialFieldHTML({label:'用户名', name:'username', type:'text', value:saved?.username || '', placeholder:'登录用户名', hint:null}) : ''}
       ${credentialFieldHTML({label:basic ? '密码' : '令牌', name:'secret', placeholder:saved ? '留空保留现有值' : '', hint:'加密保存，保存后不再显示，调用时原样发给上面的地址；非 HTTPS 地址会明文传输。智能体运行时能读到 MCP 配置中的认证头，请只用于可信的 MCP。'})}`}
       <p class="git-ssh-status" role="status"></p>
       <footer class="git-ssh-form-actions">
         ${saved ? '<button type="button" class="credential-btn secondary" data-service-delete>删除</button>' : ''}
         <button type="button" class="credential-btn secondary" data-service-close>取消</button>
-        ${orphan ? '' : '<button type="submit" class="credential-btn primary">保存</button>'}
+        ${orphan ? '' : `<button type="submit" class="credential-btn primary">${oauth ? (saved?.format === 'oauth' ? lfT('重新连接', 'Reconnect') : lfT('连接', 'Connect')) : '保存'}</button>`}
       </footer>
     </form>`;
   const form = dialog.querySelector('form'), status = dialog.querySelector('.git-ssh-status');
   // 地址变了就必须重新输入密码，旧密码不跟着 MCP 换地址。
   const syncRebind = () => {
     const notice = form.querySelector('[data-service-rebind]'), secret = form.elements.secret;
-    const moved = !!saved && !orphan && form.elements.origin.value !== saved.origin;
+    const moved = !!saved && !orphan && !oauth && form.elements.origin.value !== saved.origin;
     notice.hidden = !moved;
     notice.querySelector('span').textContent = moved ? lfT(`MCP 地址已从 ${saved.origin} 变为 ${form.elements.origin.value}。确认这个 MCP 可信后，重新输入${basic ? '密码' : '令牌'}再保存。`, `The MCP address changed from ${saved.origin} to ${form.elements.origin.value}. If you trust this MCP, enter the ${basic ? 'password' : 'token'} again and save.`) : '';
     if (secret) { secret.required = !saved || moved; secret.placeholder = secret.required ? '' : lfT('留空保留现有值', 'Leave blank to keep the current value'); }
@@ -155,8 +158,20 @@ function openServiceCredential(user, kind, saved, decl, onChange) {
       form.querySelectorAll('button').forEach(button => { button.disabled = false; });
     }
   };
-  form.onsubmit = event => {
+  form.onsubmit = async event => {
     event.preventDefault();
+    if (oauth) {
+      status.textContent = lfT('正在跳转到授权页…', 'Opening the authorization page…');
+      form.querySelectorAll('button').forEach(button => { button.disabled = true; });
+      try {
+        const {authorizeUrl} = await api(`${endpoint}/${encodeURIComponent(kind)}/oauth`, {method:'POST', body:JSON.stringify({mcpId:decl.ids.get(form.elements.origin.value) || ''})});
+        location.href = authorizeUrl;
+      } catch (error) {
+        status.textContent = error.message;
+        form.querySelectorAll('button').forEach(button => { button.disabled = false; });
+      }
+      return;
+    }
     const body = {kind, origin:form.elements.origin.value.trim(), secret:form.elements.secret.value};
     if (basic) body.username = form.elements.username.value.trim();
     return run('PUT', endpoint, body);

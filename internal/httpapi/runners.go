@@ -24,6 +24,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/servicecred"
 
 	"github.com/gin-gonic/gin"
 )
@@ -1257,7 +1258,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		}
 		if task.Invocation != nil && task.Invocation.ServiceCredentialUserID > 0 {
 			if runner.SupportsServiceCredentials() {
-				all := h.repo.ServiceCredentialSecrets(task.Invocation.ServiceCredentialUserID)
+				all := servicecred.Fresh(c.Request.Context(), h.repo, task.Invocation.ServiceCredentialUserID)
 				task.Invocation.ServiceCredentials = domain.NeededServiceCredentials(all, task.Invocation.Assets.MCPServers, task.Invocation.MCPCallServers)
 				if task.Invocation.ServiceCredentials != nil {
 					c.Header("Cache-Control", "no-store")
