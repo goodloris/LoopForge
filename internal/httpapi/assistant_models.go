@@ -261,6 +261,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			}
 		}
 		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
+		if runnerModels, ok := h.kiroConversationModels(user, engine, strings.TrimSpace(c.Query("runnerId")), projectID); ok {
+			models = runnerModels
+		}
 		key, baseURL := assistantEngineCredential(user, engine)
 		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
 		if len(models) > 0 {

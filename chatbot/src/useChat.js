@@ -866,12 +866,16 @@ export function useChat() {
       ? `agy-account:${user.id}:${personalMachine.id}` : "";
     const codeBuddy = executor === "codebuddy";
     const runnerCatalog = useLogin && executor !== "agy";
-    const catalogKey = agyAccountKey || (runnerCatalog ? `builtin:${executor}` : executor);
+    // Kiro lists the models of the kiro-cli login on the conversation's machine.
+    const kiroRunnerKey = executor === "kiro" && personalMachineId
+      ? `kiro-runner:${new URLSearchParams({ runnerId: personalMachineId, projectId: conversation?.projectId || projectId || "" })}`
+      : "";
+    const catalogKey = agyAccountKey || kiroRunnerKey || (runnerCatalog ? `builtin:${executor}` : executor);
     const providerCatalog = catalogs[catalogKey];
     const listed = runnerCatalog
       ? runnerModelEntries(personalMachine.loginModels?.[executor], executor)
       : engineModels(models, executor);
-    const usesProviderCatalog = !!executor && !codeBuddy && (!!agyAccountKey || !listed.length);
+    const usesProviderCatalog = !!executor && !codeBuddy && (!!agyAccountKey || !!kiroRunnerKey || !listed.length);
     const catalogToLoad = usesProviderCatalog && !providerCatalog ? catalogKey : "";
     const executorModels = usesProviderCatalog
       ? (providerCatalog?.models || []).filter((model) => concreteModel(model, executor))
@@ -937,7 +941,9 @@ export function useChat() {
     if (existing) return existing;
     const request = runnerId
       ? write(`/api/runners/${encodeURIComponent(runnerId)}/models/probe`, { provider: executor, useSaved: true })
-      : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}${key.startsWith("builtin:") ? "&builtin=1" : ""}`);
+      : key.startsWith("kiro-runner:")
+        ? api(`/api/assistant/models?executor=kiro&${key.slice("kiro-runner:".length)}`)
+        : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}${key.startsWith("builtin:") ? "&builtin=1" : ""}`);
     const loading = request
       .then((catalog) => {
         if (catalogRequests.current.get(key) !== loading)

@@ -21,7 +21,8 @@ import (
 
 type catalogHandlers struct {
 	*deps
-	notifications *notificationHandlers
+	notifications  *notificationHandlers
+	runnerControls *runnerControlHub
 }
 
 // canManageProjectRepositories mirrors project settings: only the project
