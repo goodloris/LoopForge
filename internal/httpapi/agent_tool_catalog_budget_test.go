@@ -149,3 +149,47 @@ func TestAgentToolUpstreamCacheServesStaleWhileRefreshing(t *testing.T) {
 		t.Fatalf("refresh calls=%d", calls.Load())
 	}
 }
+
+// A Bot turn lists tools once, right after the CLI starts. Opening the
+// session warms the upstream catalog so a slow MCP is not hidden that turn.
+func TestOpenAssistantToolSessionWarmsSlowUpstream(t *testing.T) {
+	resetAgentToolSessionsForTest()
+	resetAgentToolCatalogCacheForTest()
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	user, ok := st.UserByLoginName("demo-owner")
+	if !ok {
+		t.Fatal("seed user")
+	}
+	var lists atomic.Int32
+	slow := slowMCPServer(t, 1500*time.Millisecond, "browse_data", &lists)
+	server := domain.MCPServerDefinition{ID: "metabase", Name: "Metabase", ProjectID: "platform", Scope: "project", Transport: "http", URL: slow.URL}
+	if err := st.PutMCPServer(server); err != nil {
+		t.Fatal(err)
+	}
+	h := &assistantHandlers{deps: &deps{repo: st}}
+	session, files, err := h.openAssistantToolSession(t.Context(), user, "platform", assistantExecMode{}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close(); files.Cleanup() })
+	if lists.Load() == 0 {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if lists.Load() != 1 {
+		t.Fatalf("upstream tools/list calls=%d right after opening, want a warming fetch", lists.Load())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := agentToolUpstreamCache.get(server.ID + "|" + server.URL); ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("warming fetch never filled the cache")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
