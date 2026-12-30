@@ -605,5 +605,9 @@ func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user do
 }
 
 func (h *streamHandlers) openClarifyToolSession(ctx context.Context, user domain.User, issue domain.Issue, cancel context.CancelFunc) (*AgentToolSession, agentToolFiles, error) {
-	return startAgentToolSession(ctx, user, issue.ProjectID, AgentToolClarify, assistantExecMode{}, issue.ID, h.clarifyHTTPMCPs(issue.ProjectID, user.ID), cancel, filepath.Join(clarifyCLIHome(user.ID), "mcp-sessions"))
+	session, files, err := startAgentToolSession(ctx, user, issue.ProjectID, AgentToolClarify, assistantExecMode{}, issue.ID, h.clarifyHTTPMCPs(issue.ProjectID, user.ID), cancel, filepath.Join(clarifyCLIHome(user.ID), "mcp-sessions"))
+	if err == nil {
+		(&agentToolGateway{deps: h.deps}).warmUpstreamCatalogs(ctx, session)
+	}
+	return session, files, err
 }

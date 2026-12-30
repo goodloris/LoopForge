@@ -16,7 +16,13 @@ import (
 const (
 	MCPCredentialSchemeBearer = "bearer"
 	MCPCredentialSchemeBasic  = "basic"
+	// MCPCredentialSchemeOAuth: each user connects through the MCP server's
+	// OAuth authorization (browser sign-in); the platform refreshes the token.
+	MCPCredentialSchemeOAuth = "oauth"
 )
+
+// ServiceCredentialFormatOAuth marks a saved credential obtained through OAuth.
+const ServiceCredentialFormatOAuth = "oauth"
 
 var serviceCredentialKindPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
@@ -26,11 +32,36 @@ var serviceCredentialKindPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63
 // reusing the same kind cannot receive it. Secret is never returned by the
 // HTTP API.
 type ServiceCredential struct {
-	Kind      string    `json:"kind"`
-	Origin    string    `json:"origin"`
-	Username  string    `json:"username,omitempty"`
-	Secret    string    `json:"secret,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+	Kind     string `json:"kind"`
+	Origin   string `json:"origin"`
+	Username string `json:"username,omitempty"`
+	// Secret is the password or token; for OAuth it is the current access token.
+	Secret string `json:"secret,omitempty"`
+	// Format is "oauth" for a credential connected through OAuth.
+	Format string `json:"format,omitempty"`
+	// ExpiresAt is when an OAuth access token expires.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	UpdatedAt time.Time  `json:"updatedAt,omitempty"`
+	// OAuth holds the refresh token and client registration. It never leaves
+	// the platform: not in API responses, not sent to execution machines.
+	OAuth *ServiceCredentialOAuth `json:"-"`
+}
+
+// ServiceOAuthClient is what the authorization code and refresh grants need
+// for one MCP server: discovered endpoints and the registered client.
+type ServiceOAuthClient struct {
+	Resource              string `json:"res,omitempty"`
+	AuthorizationEndpoint string `json:"ae"`
+	TokenEndpoint         string `json:"te"`
+	ClientID              string `json:"cid"`
+	ClientSecret          string `json:"cs,omitempty"`
+	AuthMethod            string `json:"am,omitempty"`
+	RedirectURI           string `json:"ru"`
+}
+
+type ServiceCredentialOAuth struct {
+	Client       ServiceOAuthClient `json:"client"`
+	RefreshToken string             `json:"refresh,omitempty"`
 }
 
 // NormalizeServiceCredentialKind lowercases and checks a credential kind.
@@ -80,6 +111,11 @@ func (c ServiceCredential) AuthorizationHeader(scheme string) (string, error) {
 			return "", fmt.Errorf("服务凭据 %q 需要用户名和密码：请在「个人设置 → 服务凭据」中补充", c.Kind)
 		}
 		return "Basic " + base64.StdEncoding.EncodeToString([]byte(c.Username+":"+c.Secret)), nil
+	case MCPCredentialSchemeOAuth:
+		if c.Secret == "" {
+			return "", fmt.Errorf("服务凭据 %q 的授权已失效：请在「个人设置 → 服务凭据」重新连接", c.Kind)
+		}
+		return "Bearer " + c.Secret, nil
 	default:
 		return "", fmt.Errorf("不支持的凭据格式 %q", scheme)
 	}

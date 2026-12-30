@@ -133,6 +133,8 @@ curl -u "$AGENTFLOW_USER:$AGENTFLOW_PASS" -X PUT \
 
 - `credentialKind` 是凭据名称（小写字母、数字、`.`、`_`、`-`），每个用户在「个人设置 → 服务凭据」保存同名凭据（`GET/PUT /api/users/{id}/service-credentials`、`DELETE …/{kind}`，只有本人可读写，响应不含密码或令牌）。
 - `credentialScheme` 为 `bearer`（默认，`Authorization: Bearer <令牌>`）或 `basic`（用户名 + 密码，平台生成 `Authorization: Basic base64(用户名:密码)`）。
+- `credentialScheme` 为 `oauth` 时，成员在「个人设置 → 服务凭据」点「连接」（`POST /api/users/{id}/service-credentials/{kind}/oauth`），平台按 RFC 9728 / RFC 8414 发现授权服务器、按 RFC 7591 动态注册客户端（重连时复用），用 PKCE 授权码流程在浏览器里授权，回调 `/api/mcp-oauth/callback` 后加密保存访问令牌、刷新令牌和客户端信息。`credentialScopes` 是申请的权限范围。回调地址取「平台管理 → 外部访问地址」，其次 `AGENTFLOW_PUBLIC_URL`，都没有时用请求本身的地址。
+- OAuth 访问令牌在到期前 5 分钟内使用时自动刷新（聊天、MCP 探测、每个 LOOP 节点开始时、执行机认领任务时）。刷新失败会提示重新连接，不会发送过期令牌。刷新令牌和客户端信息只留在平台，不下发到执行机。授权服务器的访问走知识库连接器同一套防 SSRF 客户端（内网地址需 `LOOPFORGE_KNOWLEDGE_OAUTH_INSECURE=1`）。
 - 凭据保存时绑定服务地址（`scheme://host[:port]`），只注入到 URL 同源的 MCP；同名但地址不同的 MCP 拿不到凭据，调用报错。
 - 绑定地址只能从声明该名称的 MCP 地址中选择，个人设置里不能手填。MCP 地址变更后需重新输入密码或令牌才能绑定到新地址（接口在地址变化且 `secret` 为空时返回 400）。
 - 密码或令牌用 `AGENTFLOW_CREDENTIAL_KEYS` 密钥环加密存在 `user_service_credentials`，AAD 绑定用户、凭据名称、地址和用户名；未配置密钥时保存返回 503。每次调用实时读取，修改后无需重启。

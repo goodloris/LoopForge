@@ -72,7 +72,7 @@ func respondServiceCredentialError(c *gin.Context, err error) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "平台未配置凭据加密密钥，暂时无法保存服务凭据，请联系管理员", "code": "credential_key_missing"})
 		return
 	}
-	if errors.Is(err, repo.ErrServiceCredentialSecretRequired) || errors.Is(err, repo.ErrServiceCredentialUsername) || errors.Is(err, repo.ErrServiceCredentialRebind) {
+	if errors.Is(err, repo.ErrServiceCredentialSecretRequired) || errors.Is(err, repo.ErrServiceCredentialUsername) || errors.Is(err, repo.ErrServiceCredentialRebind) || errors.Is(err, repo.ErrServiceCredentialReconnect) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

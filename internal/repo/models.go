@@ -86,12 +86,16 @@ func (gitHTTPCredentialRow) TableName() string { return "user_git_http_credentia
 // credential-authenticated MCP servers. Only Secret is sealed; Username and
 // Origin are shown back to the owner and are bound into the seal's AAD.
 type serviceCredentialRow struct {
-	UserID   int64     `gorm:"primaryKey;autoIncrement:false"`
-	Kind     string    `gorm:"primaryKey;size:64"`
-	Origin   string    `gorm:"size:300;not null"`
-	Username string    `gorm:"size:255;not null;default:''"`
-	Secret   string    `gorm:"column:ciphertext;type:text;not null"`
-	Updated  time.Time `gorm:"column:updated_at;not null"`
+	UserID   int64  `gorm:"primaryKey;autoIncrement:false"`
+	Kind     string `gorm:"primaryKey;size:64"`
+	Origin   string `gorm:"size:300;not null"`
+	Username string `gorm:"size:255;not null;default:''"`
+	Secret   string `gorm:"column:ciphertext;type:text;not null"`
+	// Format is "oauth" when the sealed value holds OAuth tokens and the
+	// client registration; ExpiresAt is the access token's expiry.
+	Format    string     `gorm:"size:16;not null;default:''"`
+	ExpiresAt *time.Time `gorm:"column:token_expires_at"`
+	Updated   time.Time  `gorm:"column:updated_at;not null"`
 }
 
 func (serviceCredentialRow) TableName() string { return "user_service_credentials" }

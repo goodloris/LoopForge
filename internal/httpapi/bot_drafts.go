@@ -167,6 +167,9 @@ func botDraftSummaryLineFor(d assistantDraft, repository, sop string) string {
 }
 
 func botDraftSummaryText(d assistantDraft) string {
+	if d.Tool == externalMCPDraftTool {
+		return externalMCPDraftSummary(d)
+	}
 	label := botDraftLabel(d.Tool)
 	target := ""
 	var body map[string]any

@@ -98,7 +98,10 @@ type MCPServerDefinition struct {
 	CredentialKind string `json:"credentialKind,omitempty"`
 	// CredentialScheme is how the credential is rendered: "bearer" (default)
 	// or "basic" (username and password).
-	CredentialScheme string    `json:"credentialScheme,omitempty"`
+	CredentialScheme string `json:"credentialScheme,omitempty"`
+	// CredentialScopes are the OAuth scopes (space separated) requested when
+	// CredentialScheme is "oauth"; empty requests the server's defaults.
+	CredentialScopes string    `json:"credentialScopes,omitempty"`
 	TimeoutSec       int       `json:"timeoutSec"`
 	UpdatedAt        time.Time `json:"updatedAt"`
 }
@@ -493,9 +496,12 @@ func validateMCPAuth(v MCPServerDefinition) error {
 			return fmt.Errorf("credential authentication requires credentialKind")
 		}
 		switch strings.TrimSpace(v.CredentialScheme) {
-		case "", MCPCredentialSchemeBearer, MCPCredentialSchemeBasic:
+		case "", MCPCredentialSchemeBearer, MCPCredentialSchemeBasic, MCPCredentialSchemeOAuth:
 		default:
-			return fmt.Errorf("credentialScheme must be bearer or basic")
+			return fmt.Errorf("credentialScheme must be bearer, basic or oauth")
+		}
+		if strings.TrimSpace(v.CredentialScopes) != "" && strings.TrimSpace(v.CredentialScheme) != MCPCredentialSchemeOAuth {
+			return fmt.Errorf("credentialScopes requires credentialScheme oauth")
 		}
 	} else if strings.TrimSpace(v.CredentialScheme) != "" {
 		return fmt.Errorf("credentialScheme requires credential authentication")
