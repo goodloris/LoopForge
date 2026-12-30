@@ -64,3 +64,17 @@ test('凭据管理 points personal accounts at 服务凭据', async (t) => {
   button.click();
   assert.equal(app.evaluate('window.__views[0]'), 'settings');
 });
+
+test('OAuth service credentials connect through the browser instead of a password', async (t) => {
+  const app = await loadApp({ dispatchReady: false });
+  t.after(app.close);
+  let posted;
+  app.router.post('/api/users/1/service-credentials/metabase/oauth', (req) => { posted = req.body; return { authorizeUrl: 'https://metabase.example/oauth/authorize?x=1' }; });
+  const decl = `serviceCredentialDeclarations([{id:'mb',name:'metabase',url:'https://metabase.example/api/metabase-mcp',authType:'credential',credentialKind:'metabase',credentialScheme:'oauth'}]).get('metabase')`;
+  app.evaluate(`openServiceCredential({id:1}, 'metabase', undefined, ${decl})`);
+  const dialog = app.document.querySelector('#serviceCredentialDialog');
+  assert.equal(dialog.querySelector('[name="secret"]'), null);
+  assert.equal(dialog.querySelector('[name="username"]'), null);
+  assert.match(dialog.querySelector('[type="submit"]').textContent, /连接/);
+  assert.equal(dialog.querySelector('[name="origin"]').value, 'https://metabase.example');
+});

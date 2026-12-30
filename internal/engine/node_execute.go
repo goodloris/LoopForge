@@ -8,6 +8,7 @@ import (
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"agentflow/internal/servicecred"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -1277,9 +1278,10 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 			repositories := current.RepositoryContexts()
 			boundAssets, skipped, bindErr := runtime.PrepareMCPServers(assets, runtime.MCPTarget{
-				GitHTTPCredentials:  gitCredentials.GitHTTPCredentials,
-				ExtraCredentials:    gitCredentials.Extra,
-				ServiceCredentials:  gitCredentials.ServiceCredentials,
+				GitHTTPCredentials: gitCredentials.GitHTTPCredentials,
+				ExtraCredentials:   gitCredentials.Extra,
+				// Read again per node: an OAuth access token from the run's start may have expired.
+				ServiceCredentials:  servicecred.Fresh(ctx, e.repo, current.ExecutionContext.ResponsibleUserID),
 				RequireCredentials:  true,
 				SSHRepositoriesOnly: len(repositories) > 0 && len(sshRepositoryURLs(repositories)) == len(repositories),
 			})

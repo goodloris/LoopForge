@@ -12,6 +12,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"agentflow/internal/servicecred"
 )
 
 // runEnvironment owns the single sandbox/workspace assigned to a workflow run.
@@ -258,7 +259,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	}
 	credentials.GitHTTPCredentials = e.repo.GitHTTPCredentialSecrets(context.Background(), userID)
 	credentials.Extra = runtime.ExtraRunCredentials(userID)
-	credentials.ServiceCredentials = e.repo.ServiceCredentialSecrets(userID)
+	credentials.ServiceCredentials = servicecred.Fresh(context.Background(), e.repo, userID)
 	credentials.GitSSHKeys = e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs(run.RepositoryContexts()))
 	identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)
 	credentials.GitUserName = identity.name

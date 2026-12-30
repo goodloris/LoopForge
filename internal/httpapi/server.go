@@ -355,6 +355,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/users/:id/service-credentials", api.users.serviceCredentials)
 	g.PUT("/api/users/:id/service-credentials", api.users.serviceCredentials)
 	g.DELETE("/api/users/:id/service-credentials/:kind", api.users.serviceCredentials)
+	g.POST("/api/users/:id/service-credentials/:kind/oauth", api.users.connectServiceCredentialOAuth)
+	g.GET("/api/mcp-oauth/callback", api.users.mcpOAuthCallback)
 	g.POST("/api/users/:id/cli-models/probe", api.users.probeCLIModels)
 	g.GET("/api/users/me/feishu", api.users.feishuStatus)
 	g.DELETE("/api/users/me/feishu", api.users.feishuDisconnect)

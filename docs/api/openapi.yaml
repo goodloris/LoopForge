@@ -1472,6 +1472,32 @@ paths:
               schema:
                 type: array
                 items: {$ref: "#/components/schemas/ServiceCredential"}
+  /api/users/{id}/service-credentials/{kind}/oauth:
+    post:
+      tags: [Users]
+      operationId: connectOwnServiceCredentialOAuth
+      summary: Start connecting an OAuth service credential
+      description: Discovers the MCP server's authorization server, registers a client (RFC 7591) when needed and returns the authorization URL to open in the browser. The browser returns to /api/mcp-oauth/callback, which stores the tokens.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+        - {name: kind, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mcpId: {type: string, description: "MCP server declaring this kind with credentialScheme oauth"}
+      responses:
+        "200":
+          description: Authorization URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authorizeUrl: {type: string}
   /api/users/{id}/service-credentials/{kind}:
     delete:
       tags: [Users]
@@ -6171,7 +6197,8 @@ components:
         pathEntries: {type: array, items: {type: string}}
         authType: {type: string, enum: ["", github-token, credential], description: "credential binds the caller's saved service credential named by credentialKind as the Authorization header"}
         credentialKind: {type: string, description: "Service credential name each user saves in personal settings (authType credential)"}
-        credentialScheme: {type: string, enum: ["", bearer, basic], description: "How the credential is sent: bearer (default) or basic (username and password)"}
+        credentialScheme: {type: string, enum: ["", bearer, basic, oauth], description: "How the credential is sent: bearer (default), basic (username and password) or oauth (each user connects through the MCP server's OAuth authorization; the platform refreshes the access token)"}
+        credentialScopes: {type: string, description: "OAuth scopes requested when credentialScheme is oauth, space separated"}
         timeoutSec: {type: integer}
     ServiceCredential:
       type: object
@@ -6182,6 +6209,8 @@ components:
         origin: {type: string, description: "MCP server address the credential is bound to; stored as scheme://host[:port]"}
         username: {type: string, description: "Required by MCP servers with credentialScheme basic"}
         secret: {type: string, writeOnly: true, description: "Password or token. Blank on update keeps the stored one"}
+        format: {type: string, readOnly: true, description: "oauth when connected through OAuth (POST .../oauth); otherwise empty"}
+        expiresAt: {type: string, format: date-time, readOnly: true, description: "Access token expiry of an OAuth credential"}
         updatedAt: {type: string, format: date-time, readOnly: true}
     SandboxProfile:
       type: object
