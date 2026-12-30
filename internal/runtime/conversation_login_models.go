@@ -19,6 +19,18 @@ import (
 // DiscoverRunnerLoginModels uses the same login source as a conversation,
 // with an empty working directory and a temporary private HOME.
 func DiscoverRunnerLoginModels(ctx context.Context, provider, binary string) ([]domain.CLIModel, error) {
+	if provider == AgentCLIKiro {
+		// Kiro always runs on the machine's own kiro-cli login.
+		listed, err := KiroModels(ctx, binary)
+		if err != nil {
+			return nil, fmt.Errorf("Kiro CLI 无法返回模型，请检查执行机器上的 kiro-cli 登录：%w", err)
+		}
+		models := make([]domain.CLIModel, 0, len(listed))
+		for _, model := range listed {
+			models = append(models, domain.CLIModel{ID: model.ID, Name: model.Name})
+		}
+		return models, nil
+	}
 	login, ok := runnerLoginSpec(provider)
 	if !ok {
 		return nil, fmt.Errorf("该 CLI 暂不支持获取账号模型")

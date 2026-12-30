@@ -184,14 +184,8 @@ func executorModelCatalogs(kimiBaseURL string, codebuddy assistantModelCatalog) 
 		// Kiro serves its own models only (`kiro-cli chat --list-models`).
 		"kiro": {
 			CustomModel: true,
-			Models: []executorModelInfo{
-				{ID: "auto", Name: "Auto"},
-				{ID: "claude-opus-5.5", Name: "Claude Opus 5.5"},
-				{ID: "claude-sonnet-5.5", Name: "Claude Sonnet 5.5"},
-				{ID: "claude-haiku-5.5", Name: "Claude Haiku 5.5"},
-				{ID: "gpt-5.6-terra", Name: "GPT 5.6 Terra"},
-			},
-			Efforts: effortOptions(domain.ExecutorEffortLevels["kiro"]),
+			Models:      kiroCatalogModels(),
+			Efforts:     effortOptions(domain.ExecutorEffortLevels["kiro"]),
 		},
 	}
 	for engine, catalog := range catalogs {
@@ -258,6 +252,14 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 			boundRunner = &runner
 			hasCredential = engine.RunnerExecutorAccess(h.repo, user.ID, projectID, runner.ID)
 		}
+	}
+	// Kiro lists the models of the login on the machine the run uses.
+	kiroRunner := h.repo.ResolveRunnerDefaults(user.ID, projectID).Runner
+	if boundRunner != nil {
+		kiroRunner = *boundRunner
+	}
+	if kiroRunner.ID != "" && kiroRunner.SupportsProvider(runtime.AgentCLIKiro) {
+		catalogs["kiro"] = withKiroModels(catalogs["kiro"], kiroRunnerModels(h.runnerControls, kiroRunner))
 	}
 	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
 		id := engine
