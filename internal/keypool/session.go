@@ -25,6 +25,7 @@ type Session struct {
 	mu           sync.Mutex
 	leaseID      string
 	key          string
+	model        string
 	resumeOK     bool
 	renewSecs    int
 	deadlineMono time.Time
@@ -53,6 +54,33 @@ func (s *Session) LeaseID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.leaseID
+}
+
+// Model returns the model chosen by the pool for this lease ("" when the pool
+// did not return one, e.g. model preferences are not configured).
+func (s *Session) Model() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.model
+}
+
+// maxStartDelay caps the pool-provided jitter so a bad response cannot stall a run.
+const maxStartDelay = 300 * time.Second
+
+// waitStartDelay sleeps for the pool-provided start jitter, aborting early if
+// ctx is canceled. Returns ctx.Err() on cancellation.
+func waitStartDelay(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (s *Session) markDeadline(expiresIn int) {
@@ -154,9 +182,17 @@ func (s *Session) Start(ctx context.Context, fallbackLegacy bool) (string, bool,
 		resp, err := s.Client.Acquire(actx, s.Req)
 		cancel()
 		if err == nil {
+			delay := time.Duration(resp.StartDelaySecs * float64(time.Second))
+			if delay < 0 {
+				delay = 0
+			}
+			if delay > maxStartDelay {
+				delay = maxStartDelay
+			}
 			s.mu.Lock()
 			s.leaseID = resp.LeaseID
 			s.key = resp.Key
+			s.model = strings.TrimSpace(resp.Model)
 			s.resumeOK = resp.ResumeOK
 			s.renewSecs = resp.RenewSecs
 			if s.renewSecs <= 0 {
@@ -165,6 +201,12 @@ func (s *Session) Start(ctx context.Context, fallbackLegacy bool) (string, bool,
 			s.markDeadline(resp.ExpiresInSecs)
 			key, resumeOK := s.key, s.resumeOK
 			s.mu.Unlock()
+			if werr := waitStartDelay(ctx, delay); werr != nil {
+				// Canceled while waiting for the jitter: release the lease so it
+				// does not sit idle until expiry, and report the cancellation.
+				s.Finish("failed", 0, false, nil)
+				return "", false, werr
+			}
 			go s.keepAlive(keepCtx, keepaliveTick)
 			return key, resumeOK, nil
 		}

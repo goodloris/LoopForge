@@ -1185,6 +1185,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		if kpLease.resumeCleared {
 			inv.ResumeSessionID = ""
 		}
+		applyKiroLeaseModel(inv, &executor, kpLease)
 		defer kpLease.cleanup()
 	}
 	prepared, err := d.executor.PrepareRemote(workspace, runtime.RemoteInvocation{
