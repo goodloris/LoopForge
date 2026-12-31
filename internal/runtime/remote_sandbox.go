@@ -47,6 +47,41 @@ func WithCommandEnvironment(command CommandSpec, values map[string]string) Comma
 // CommandEnvironment returns a copy of the closed task-scoped environment for
 // runner daemons that spawn a prepared remote command without a Sandbox.Exec
 // binding layer.
+// WithCredentialEnvKeys marks environment keys whose values must not appear on
+// command lines (for example docker exec -e NAME only).
+func WithCredentialEnvKeys(command CommandSpec, keys ...string) CommandSpec {
+	bound := command
+	for _, k := range keys {
+		found := false
+		for _, existing := range bound.credentialEnvKeys {
+			if existing == k {
+				found = true
+				break
+			}
+		}
+		if !found {
+			bound.credentialEnvKeys = append(bound.credentialEnvKeys, k)
+		}
+	}
+	return bound
+}
+
+type kiroPoolKeyContextKey struct{}
+
+// WithKiroKey attaches a per-invocation ksk_ key to ctx (never mutates shared run credentials).
+func WithKiroKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, kiroPoolKeyContextKey{}, key)
+}
+
+// KiroKeyFromContext returns the per-invocation key, or "".
+func KiroKeyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(kiroPoolKeyContextKey{}).(string)
+	return strings.TrimSpace(v)
+}
+
 func CommandEnvironment(command CommandSpec) map[string]string {
 	return mergeEnvironmentMaps(nil, command.environment)
 }

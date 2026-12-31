@@ -425,7 +425,12 @@ func (a *protocolAdapter) handleClaudeStream(raw map[string]any) {
 		if _, ok := raw["total_cost_usd"]; ok && (a.ex.Kind != "codebuddy" || usage.CostUSD != 0) {
 			usage.CostStatus = "reported"
 		}
-		a.emit(domain.TelemetryEvent{Category: "usage", Name: "usage.final", Phase: "finish", Message: "final model usage", SessionID: sessionID, Usage: &usage, Attributes: map[string]any{"durationMs": raw["duration_ms"], "turns": raw["num_turns"], "isError": raw["is_error"], "usageReported": raw["usage"] != nil}})
+		attrs := map[string]any{"durationMs": raw["duration_ms"], "turns": raw["num_turns"], "isError": raw["is_error"], "usageReported": raw["usage"] != nil}
+		if uMap, ok := raw["usage"].(map[string]any); ok && uMap["turn_credits"] != nil {
+			attrs["turnCredits"] = float64Value(uMap["turn_credits"])
+			attrs["turnCreditsReported"] = true
+		}
+		a.emit(domain.TelemetryEvent{Category: "usage", Name: "usage.final", Phase: "finish", Message: "final model usage", SessionID: sessionID, Usage: &usage, Attributes: attrs})
 		completed := domain.TelemetryEvent{Category: "lifecycle", Name: "agent.completed", Phase: "finish", Message: result, SessionID: sessionID}
 		if stopReason != "" {
 			completed.Attributes = map[string]any{"stopReason": stopReason}
