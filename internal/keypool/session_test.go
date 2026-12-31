@@ -3,6 +3,7 @@ package keypool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -189,6 +190,89 @@ func TestStartFallbackAndBoundedWait(t *testing.T) {
 	_, _, err = s2.Start(context.Background(), false)
 	if err == nil || err == ErrUseLegacy {
 		t.Fatalf("fallback disabled should return ordinary error, got %v", err)
+	}
+}
+
+func TestSessionUsesPoolChosenModelAndWaitsStartDelay(t *testing.T) {
+	oldTick := keepaliveTick
+	keepaliveTick = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveTick = oldTick })
+	client, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/keys/lease":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"lease_id": "LD-1", "key": "ksk_delay", "expires_in_secs": 30, "renew_secs": 10,
+				"model": "claude-haiku-5.5", "start_delay_secs": 0.05,
+			})
+		case "/api/v1/keys/leases/LD-1/release":
+			_ = json.NewEncoder(w).Encode(map[string]any{"released": true})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := NewSession(client, AcquireRequest{Model: "claude-sonnet-5.5"}, 0)
+	start := time.Now()
+	if _, _, err := s.Start(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
+		t.Fatalf("start delay not applied: elapsed=%v", elapsed)
+	}
+	if s.Model() != "claude-haiku-5.5" {
+		t.Fatalf("chosen model=%q", s.Model())
+	}
+	s.Finish("done", 0, false, nil)
+}
+
+func TestSessionStartDelayCanceledReleasesLease(t *testing.T) {
+	leaseSeen := make(chan struct{}, 1)
+	var releases int32
+	client, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/keys/lease":
+			leaseSeen <- struct{}{}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"lease_id": "LD-2", "key": "ksk_delay_cancel", "expires_in_secs": 30, "renew_secs": 10,
+				"start_delay_secs": 5,
+			})
+		case "/api/v1/keys/leases/LD-2/release":
+			atomic.AddInt32(&releases, 1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"released": true})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	s := NewSession(client, AcquireRequest{}, 0)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := s.Start(ctx, false)
+		done <- err
+	}()
+	select {
+	case <-leaseSeen:
+	case <-time.After(2 * time.Second):
+		t.Fatal("lease not requested")
+	}
+	// Give Start a moment to enter the delay wait, then cancel.
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("want context.Canceled, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start did not return after cancel")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && atomic.LoadInt32(&releases) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if atomic.LoadInt32(&releases) != 1 {
+		t.Fatalf("lease should be released on canceled start delay, releases=%d", releases)
 	}
 }
 

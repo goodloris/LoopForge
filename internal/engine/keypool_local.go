@@ -35,7 +35,7 @@ func sharedLocalPoolClient(cfg keypool.Config) (*keypool.Client, error) {
 // per-invocation lease when LOOPOOL_KEYPOOL is enabled. Remote runner dispatches
 // are handled on the runner daemon itself and never pass through here.
 func runLocalWithOptionalKiroPool(ctx context.Context, kind, model, runID, nodeID string,
-	clearResume func(), run func(context.Context, runtime.EventSink) (string, error), sink runtime.EventSink) (string, error) {
+	clearResume func(), setModel func(string), run func(context.Context, runtime.EventSink) (string, error), sink runtime.EventSink) (string, error) {
 	if kind != "kiro" {
 		return run(ctx, sink)
 	}
@@ -63,6 +63,9 @@ func runLocalWithOptionalKiroPool(ctx context.Context, kind, model, runID, nodeI
 	}
 	if !resumeOK {
 		clearResume()
+	}
+	if chosen := strings.TrimSpace(sess.Model()); chosen != "" && chosen != model && setModel != nil {
+		setModel(chosen)
 	}
 	runCtx := runtime.WithKiroKey(sess.RunContext(ctx), sess.APIKey())
 
