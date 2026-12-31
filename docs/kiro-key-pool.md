@@ -27,6 +27,8 @@
 
 - **独占**：号池保证一把 Key 同一时刻只租给一个执行者（数据库部分唯一索引 + 客户端在本地到期时刻强停）。
 - **会话粘性**：`session_id = runID:nodeID` 传给号池；同一节点未换 Key 时返回 `resume_ok=true` 正常 `--resume-id`；换 Key 且号池未开启跨 Key 续跑时返回 `resume_ok=false`，Loopool 在 `PrepareRemote` 之前清空 `ResumeSessionID` 新开会话（避免拿旧会话 ID 到新 Key 下续跑失败）。
+- **模型偏好**：租约响应里的 `model` 是号池按模型偏好实际选中的模型（例如请求 `claude-sonnet-5.5`，号池配置了回退列表且当前 Key 只支持 `claude-haiku-5.5`）。Loopool 会用返回的 `model` 覆盖本次任务下发的模型（runner 的 `Agent`/`Executor` 模型与平台本机的 `ex.Model`），未返回时保持原模型不变；同会话粘性沿用同一 Key 与模型。
+- **启动错峰**：租约响应可带 `start_delay_secs`（号池下发的 0~上限随机秒数，上限 300 秒）。`Session.Start` 在领到租约后按它可取消地等待再返回，随后才启动 `kiro-cli`；等待期间被取消会立即释放租约并返回 `context.Canceled`。未配置时该字段为 0，不等待。
 - **用量**：流解析把 `turn_credits` 放进 `usage.final` 的 `Attributes["turnCredits"]`；runner 与平台各自汇总本次调用增量并在释放租约时上报（只报 `turn_credits` 不上报会话累计值，防止重复计量）。
 - **异常与回退**：
   - 领不到 Key（超时/池子不可达）：按退避等待到 `ACQUIRE_WAIT_SECS`，仍失败则以明确普通错误结束节点（Loopool 对普通节点失败默认标记 `failed`，可在界面重跑该节点）。

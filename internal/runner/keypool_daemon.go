@@ -35,6 +35,7 @@ type runnerKiroLease struct {
 	session       *keypool.Session
 	useKey        bool
 	resumeCleared bool
+	model         string
 	errMsg        string
 	runCtxVal     context.Context
 
@@ -68,9 +69,35 @@ func startRunnerKiroLease(ctx context.Context, provider, agentModel, runID, node
 	}
 	res := &runnerKiroLease{
 		session: sess, useKey: true, resumeCleared: !resumeOK,
+		model: strings.TrimSpace(sess.Model()),
 		runCtxVal: sess.RunContext(ctx), relReason: "failed",
 	}
 	return res
+}
+
+// chosenModel returns the model selected by the pool ("" when none returned).
+func (l *runnerKiroLease) chosenModel() string {
+	if l == nil || !l.useKey {
+		return ""
+	}
+	return l.model
+}
+
+// applyKiroLeaseModel overrides the invocation model with the pool-chosen one
+// (model preferences fallback). No-op when the pool returned none or it matches.
+func applyKiroLeaseModel(inv *domain.RunnerInvocation, executor *domain.ExecutorDefinition, lease *runnerKiroLease) {
+	if inv == nil || lease == nil || !lease.useKey {
+		return
+	}
+	m := lease.chosenModel()
+	if m == "" || m == inv.Agent.Model {
+		return
+	}
+	inv.Agent.Model = m
+	inv.Executor.Model = m
+	if executor != nil {
+		executor.Model = m
+	}
 }
 
 func (l *runnerKiroLease) apiKey() string {

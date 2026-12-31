@@ -79,20 +79,23 @@ func (e *APIError) Error() string {
 }
 
 type AcquireRequest struct {
-	Holder    string `json:"holder,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
-	RunID     string `json:"run_id,omitempty"`
-	NodeID    string `json:"node_id,omitempty"`
-	Model     string `json:"model,omitempty"`
+	Holder    string   `json:"holder,omitempty"`
+	SessionID string   `json:"session_id,omitempty"`
+	RunID     string   `json:"run_id,omitempty"`
+	NodeID    string   `json:"node_id,omitempty"`
+	Model     string   `json:"model,omitempty"`
+	Models    []string `json:"models,omitempty"`
 }
 
 type AcquireResponse struct {
-	LeaseID       string `json:"lease_id"`
-	KeyID         string `json:"key_id"`
-	Key           string `json:"key"`
-	ExpiresInSecs int    `json:"expires_in_secs"`
-	RenewSecs     int    `json:"renew_secs"`
-	ResumeOK      bool   `json:"resume_ok"`
+	LeaseID        string  `json:"lease_id"`
+	KeyID          string  `json:"key_id"`
+	Key            string  `json:"key"`
+	ExpiresInSecs  int     `json:"expires_in_secs"`
+	RenewSecs      int     `json:"renew_secs"`
+	ResumeOK       bool    `json:"resume_ok"`
+	Model          string  `json:"model,omitempty"`            // 服务端按模型偏好实际选中的模型
+	StartDelaySecs float64 `json:"start_delay_secs,omitempty"` // 启动错峰随机延迟（秒）
 }
 
 type RenewResponse struct {

@@ -19,7 +19,7 @@ func TestRunLocalKiroPoolDisabledPassthrough(t *testing.T) {
 	t.Setenv("LOOPOOL_KEYPOOL", "0")
 	called := false
 	_, err := runLocalWithOptionalKiroPool(context.Background(), "kiro", "m", "r", "n",
-		func() { t.Fatal("clearResume should not run") },
+		func() { t.Fatal("clearResume should not run") }, nil,
 		func(c context.Context, s runtime.EventSink) (string, error) {
 			called = true
 			if runtime.KiroKeyFromContext(c) != "" {
@@ -63,7 +63,7 @@ func TestRunLocalKiroPoolEndToEndWithFakeServer(t *testing.T) {
 
 	resumeCleared := false
 	out, err := runLocalWithOptionalKiroPool(context.Background(), "kiro", "claude-haiku-5.5", "run-9", "node-2",
-		func() { resumeCleared = true },
+		func() { resumeCleared = true }, nil,
 		func(c context.Context, s runtime.EventSink) (string, error) {
 			if got := runtime.KiroKeyFromContext(c); got != "ksk_local_pool_key_1" {
 				t.Errorf("key in ctx=%q", got)
@@ -85,6 +85,43 @@ func TestRunLocalKiroPoolEndToEndWithFakeServer(t *testing.T) {
 	}
 }
 
+func TestRunLocalKiroPoolAppliesChosenModel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/keys/lease":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"lease_id": "EM-1", "key_id": "EK-2", "key": "ksk_local_model",
+				"expires_in_secs": 120, "renew_secs": 30, "resume_ok": true,
+				"model": "claude-haiku-5.5", "start_delay_secs": 0,
+			})
+		case "/api/v1/keys/leases/EM-1/release":
+			_ = json.NewEncoder(w).Encode(map[string]any{"released": true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	tokFile := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(tokFile, []byte("local-pool-tok"), 0o600)
+	t.Setenv("LOOPOOL_KEYPOOL", "1")
+	t.Setenv("LOOPOOL_KEYPOOL_URL", srv.URL)
+	t.Setenv("LOOPOOL_KEYPOOL_TOKEN_FILE", tokFile)
+	t.Setenv("LOOPOOL_KEYPOOL_FALLBACK", "wait")
+	t.Setenv("LOOPOOL_KEYPOOL_ACQUIRE_WAIT_SECS", "0")
+
+	gotModel := ""
+	_, err := runLocalWithOptionalKiroPool(context.Background(), "kiro", "claude-sonnet-5.5", "run-m", "node-1",
+		func() {}, func(m string) { gotModel = m },
+		func(c context.Context, s runtime.EventSink) (string, error) { return "ok", nil },
+		func(domain.TelemetryEvent) {})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if gotModel != "claude-haiku-5.5" {
+		t.Fatalf("chosen model not applied: %q", gotModel)
+	}
+}
+
 func TestRunLocalKiroPoolFallbackLegacyOnDisabledPool(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -101,7 +138,7 @@ func TestRunLocalKiroPoolFallbackLegacyOnDisabledPool(t *testing.T) {
 
 	legacyUsed := false
 	_, err := runLocalWithOptionalKiroPool(context.Background(), "kiro", "", "r", "n",
-		func() { t.Fatal("resume should not be cleared on legacy fallback") },
+		func() { t.Fatal("resume should not be cleared on legacy fallback") }, nil,
 		func(c context.Context, s runtime.EventSink) (string, error) {
 			legacyUsed = true
 			return "legacy", nil
@@ -112,7 +149,7 @@ func TestRunLocalKiroPoolFallbackLegacyOnDisabledPool(t *testing.T) {
 
 	// And non-legacy fallback must return a normal error (not context.Canceled).
 	t.Setenv("LOOPOOL_KEYPOOL_FALLBACK", "wait")
-	_, err = runLocalWithOptionalKiroPool(context.Background(), "kiro", "", "r", "n", func() {},
+	_, err = runLocalWithOptionalKiroPool(context.Background(), "kiro", "", "r", "n", func() {}, nil,
 		func(c context.Context, s runtime.EventSink) (string, error) {
 			t.Fatal("run should not be called when acquire fails")
 			return "", nil

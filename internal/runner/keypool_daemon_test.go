@@ -16,10 +16,12 @@ import (
 )
 
 type fakeRunnerPool struct {
-	srv       *httptest.Server
-	mu        sync.Mutex
-	releases  []map[string]any
-	renewStop bool
+	srv          *httptest.Server
+	mu           sync.Mutex
+	releases     []map[string]any
+	renewStop    bool
+	chosenModel  string
+	startDelaySs float64
 }
 
 func newFakeRunnerPool(t *testing.T, resumeOK bool) *fakeRunnerPool {
@@ -33,6 +35,7 @@ func newFakeRunnerPool(t *testing.T, resumeOK bool) *fakeRunnerPool {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"lease_id": "RL-1", "key_id": "RK-1", "key": "ksk_runner_pool_key_123",
 				"expires_in_secs": 60, "renew_secs": 1, "resume_ok": resumeOK,
+				"model": fp.chosenModel, "start_delay_secs": fp.startDelaySs,
 			})
 		case "/api/v1/keys/leases/RL-1/renew":
 			if fp.renewStop {
@@ -104,6 +107,29 @@ func TestRunnerKiroLeaseSuccessLifecycleAndIsolation(t *testing.T) {
 	if rel[0]["reason"] != "done" || rel[0]["trusted"] != true {
 		t.Fatalf("release=%v", rel[0])
 	}
+}
+
+func TestRunnerKiroLeaseChosenModelAndOverride(t *testing.T) {
+	fp := newFakeRunnerPool(t, true)
+	fp.chosenModel = "claude-haiku-5.5"
+	setupPoolEnv(t, fp.srv.URL, "wait")
+	l := startRunnerKiroLease(context.Background(), "kiro", "claude-sonnet-5.5", "run-m", "node-1")
+	if !l.useKey || l.chosenModel() != "claude-haiku-5.5" {
+		t.Fatalf("expected chosen model from pool, got useKey=%v model=%q", l.useKey, l.chosenModel())
+	}
+	inv := &domain.RunnerInvocation{Agent: domain.AgentDefinition{Model: "claude-sonnet-5.5"}, Executor: domain.ExecutorDefinition{Model: "claude-sonnet-5.5"}}
+	exec := domain.ExecutorDefinition{Model: "claude-sonnet-5.5"}
+	applyKiroLeaseModel(inv, &exec, l)
+	if inv.Agent.Model != "claude-haiku-5.5" || inv.Executor.Model != "claude-haiku-5.5" || exec.Model != "claude-haiku-5.5" {
+		t.Fatalf("model not overridden: agent=%q inv.executor=%q executor=%q", inv.Agent.Model, inv.Executor.Model, exec.Model)
+	}
+	// No chosen model or non-key lease must leave the model untouched.
+	l2 := &runnerKiroLease{useKey: true}
+	applyKiroLeaseModel(inv, &exec, l2)
+	if inv.Agent.Model != "claude-haiku-5.5" {
+		t.Fatalf("empty chosen model must not reset model: %q", inv.Agent.Model)
+	}
+	l.cleanup()
 }
 
 func TestRunnerKiroLeaseLostRewritesCanceledToFailed(t *testing.T) {
