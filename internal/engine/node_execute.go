@@ -1291,7 +1291,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if bindErr != nil {
 				return "", bindErr
 			}
-			result, runErr := e.runner.Run(ctx, sb, invocationID, ex, agent, boundAssets, prompt, options, sink)
+			result, runErr := runLocalWithOptionalKiroPool(ctx, ex.Kind, ex.Model, runID, node.ID, func() { options.ResumeSessionID = "" }, func(c context.Context, s runtime.EventSink) (string, error) {
+				return e.runner.Run(c, sb, invocationID, ex, agent, boundAssets, prompt, options, s)
+			}, sink)
 			if ex.Kind == "codebuddy" && ctx.Err() == nil {
 				runErr = runtime.ExplainCodeBuddyCredentialRejection(sb.credentialSnapshot().CodeBuddy, result, runErr)
 			}

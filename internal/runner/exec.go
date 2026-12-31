@@ -34,15 +34,17 @@ const (
 // deduplicates on (task_id, seq), so a failed batch is retried inside the
 // next batch instead of being lost or duplicated.
 type eventBatcher struct {
-	mu           sync.Mutex
-	taskID       string
-	client       *Client
-	seq          int64
-	size         int
-	buf          []domain.RunnerTaskEvent
-	tail         []string
-	observer     *flowruntime.ProtocolObserver
-	lastActivity time.Time
+	mu             sync.Mutex
+	taskID         string
+	client         *Client
+	seq            int64
+	size           int
+	buf            []domain.RunnerTaskEvent
+	tail           []string
+	observer       *flowruntime.ProtocolObserver
+	lastActivity   time.Time
+	turnCredits    float64
+	hasTurnCredits bool
 }
 
 // executeSandboxProcess runs a prepared command through a sandbox created on
@@ -117,17 +119,17 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			result := execResult{result: batcher.taskResult(completed.output), dockerExit: completed.dockerExit}
 			if result.dockerExit == domain.RunnerDockerExitUnconfirmed {
 				result.status, result.errMsg = domain.RunnerTaskFailed, err.Error()
-				return result
+				return batcher.attachCredits(result)
 			}
 			if stalledOut {
 				result.status = domain.RunnerTaskFailed
 				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
-				return result
+				return batcher.attachCredits(result)
 			}
 			if canceled || ctx.Err() != nil {
 				result.status = domain.RunnerTaskCanceled
 				result.errMsg = "runner stopped"
-				return result
+				return batcher.attachCredits(result)
 			}
 			result.exitCode = exitCode(err)
 			if err != nil {
@@ -137,7 +139,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			} else {
 				result.status = domain.RunnerTaskSuccess
 			}
-			return result
+			return batcher.attachCredits(result)
 		case <-flushTicker.C:
 			batcher.flush(ctx)
 			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {
@@ -233,6 +235,16 @@ func (b *eventBatcher) addLine(typ, line string) {
 }
 
 func (b *eventBatcher) addObservation(event domain.TelemetryEvent) {
+	if event.Name == "usage.final" && event.Attributes != nil {
+		b.mu.Lock()
+		if reported, ok := event.Attributes["turnCreditsReported"].(bool); ok && reported {
+			if val, ok := event.Attributes["turnCredits"].(float64); ok {
+				b.turnCredits = val
+				b.hasTurnCredits = true
+			}
+		}
+		b.mu.Unlock()
+	}
 	// Plain stdout already travels through the raw runner channel. The server
 	// turns non-protocol lines into process observations, while JSONL frames are
 	// discarded after normalization. Stderr remains a structured observation,
@@ -249,6 +261,14 @@ func (b *eventBatcher) addObservation(event domain.TelemetryEvent) {
 		return
 	}
 	b.add("observation", string(raw))
+}
+
+func (b *eventBatcher) attachCredits(r execResult) execResult {
+	b.mu.Lock()
+	r.turnCredits = b.turnCredits
+	r.hasTurnCredits = b.hasTurnCredits
+	b.mu.Unlock()
+	return r
 }
 
 func (b *eventBatcher) finalizeProtocol(success bool) {
@@ -318,13 +338,15 @@ func (b *eventBatcher) taskResult(rawFallback string) string {
 
 // execResult is the outcome reported to the control plane.
 type execResult struct {
-	status        string
-	exitCode      int
-	result        string
-	errMsg        string
-	dockerExit    string
-	recoveryState string
-	outputs       *domain.RunnerTaskOutputs
+	status         string
+	exitCode       int
+	result         string
+	errMsg         string
+	dockerExit     string
+	recoveryState  string
+	outputs        *domain.RunnerTaskOutputs
+	turnCredits    float64
+	hasTurnCredits bool
 }
 
 func runnerErrorRecoveryState(err error) string {
@@ -462,12 +484,12 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			if stalledOut {
 				result.status = domain.RunnerTaskFailed
 				result.errMsg = fmt.Sprintf("executor produced no output for %s (stall timeout)", stallTimeout)
-				return result
+				return batcher.attachCredits(result)
 			}
 			if canceled {
 				result.status = domain.RunnerTaskCanceled
 				result.errMsg = "runner stopped"
-				return result
+				return batcher.attachCredits(result)
 			}
 			result.exitCode = code
 			if err != nil {
@@ -477,7 +499,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			} else {
 				result.status = domain.RunnerTaskSuccess
 			}
-			return result
+			return batcher.attachCredits(result)
 		case <-flushTicker.C:
 			batcher.flush(ctx)
 			if stallTimeout > 0 && !canceled && !stalledOut && batcher.idleFor() >= stallTimeout {

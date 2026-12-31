@@ -207,8 +207,12 @@ func (k *kiroStream) translate(s *ClaudeStream, raw map[string]any) []string {
 // a copy of just the login (copyKiroLogin) with HOME the private HOME, so no
 // sandboxed agent can read the machine's conversations or write its login.
 // KIRO_HOME is undocumented; it was verified against kiro-cli 3.3.0, 3.4.0 and 3.14.0.
-func applyKiroLogin(options AgentCLIOptions, home AgentCLIHome, homeEnv string, argv []string) ([]string, map[string]string, error) {
+func applyKiroLogin(options AgentCLIOptions, home AgentCLIHome, homeEnv string, argv []string, apiKeys ...string) ([]string, map[string]string, error) {
 	env := map[string]string{"KIRO_HOME": homeEnv + "/.kiro", "KIRO_NO_AUTO_UPDATE": "1"}
+	apiKey := ""
+	if len(apiKeys) > 0 {
+		apiKey = strings.TrimSpace(apiKeys[0])
+	}
 	// Tool search hides MCP tool schemas behind tool_load once they pass a
 	// size threshold, and a model then sometimes reports a platform tool
 	// such as submit_assistant_reply as unavailable. Rewritten every run,
@@ -223,6 +227,55 @@ func applyKiroLogin(options AgentCLIOptions, home AgentCLIHome, homeEnv string, 
 	}
 	if err := writeKiroClarifyAgent(home, options.KiroAgentTools); err != nil {
 		return nil, nil, err
+	}
+	// API Key mode (ksk_ pool lease): isolated HOME with KIRO_API_KEY in child env only.
+	// Stored login would override KIRO_API_KEY, so never copy a login DB here and skip
+	// the OAuth token-refresh --list-models warmup.
+	if apiKey != "" {
+		keyHome := homeEnv
+		if !options.Docker && !options.Sandboxed {
+			keyHome = filepath.Join(home.Path(), ".loopool-keypool-home")
+		}
+		fsHome := filepath.FromSlash(keyHome)
+		if machine, err := os.UserHomeDir(); err != nil || filepath.Clean(fsHome) == filepath.Clean(machine) {
+			return nil, nil, fmt.Errorf("kiro API Key mode requires a private HOME")
+		}
+		kHome := HostAgentCLIHome(fsHome)
+		if err := os.MkdirAll(filepath.Join(fsHome, ".local", "share"), 0o700); err != nil {
+			return nil, nil, err
+		}
+		for _, rel := range []string{"Library/Application Support/kiro-cli/data.sqlite3", ".local/share/kiro-cli/data.sqlite3"} {
+			_ = os.Remove(filepath.Join(fsHome, rel))
+		}
+		if err := writeAgentCLIFile(kHome, ".kiro/settings/cli.json", []byte(`{"toolSearch.enabled":false,"app.warnOnElevatedPrivileges":false}`)); err != nil {
+			return nil, nil, err
+		}
+		if err := writeKiroReadRoots(kHome, options.ReadRoots); err != nil {
+			return nil, nil, err
+		}
+		if err := writeKiroClarifyAgent(kHome, options.KiroAgentTools); err != nil {
+			return nil, nil, err
+		}
+		keyEnv := map[string]string{
+			"KIRO_HOME":           keyHome + "/.kiro",
+			"KIRO_NO_AUTO_UPDATE": "1",
+			"KIRO_API_KEY":        apiKey,
+			"HOME":                keyHome,
+			"XDG_DATA_HOME":       keyHome + "/.local/share",
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		if options.Docker {
+			keyEnv["AGENTFLOW_KIRO_RUNTIME"] = "/workspace/.agentflow/kiro-runtime"
+			if strings.TrimSpace(os.Getenv("AGENTFLOW_ISOLATED_IMAGE")) == "" && RuntimeCLIDir() != "" {
+				if cached, err := EnsureKiroCLICache(ctx); err == nil {
+					keyEnv["AGENTFLOW_KIRO_CLI"] = cached
+				}
+			}
+		} else if runtimeDir, err := ensureKiroHostRuntime(ctx); err == nil {
+			keyEnv["AGENTFLOW_KIRO_RUNTIME"] = runtimeDir
+		}
+		return kiroWrapperArgv(options, false), keyEnv, nil
 	}
 	if !options.Sandboxed && !options.Docker && strings.TrimSpace(os.Getenv(kiroDataDirEnv)) == "" {
 		if machine, err := os.UserHomeDir(); err == nil && machine != "" {
@@ -277,6 +330,10 @@ func applyKiroLogin(options AgentCLIOptions, home AgentCLIHome, homeEnv string, 
 	// executable a workspace turn planted there must not run in a later
 	// platform-mode turn. Only a Docker sandbox, which has no trusted copy
 	// to shadow, falls back to installing kiro-cli into HOME.
+	return kiroWrapperArgv(options, true, argv...), env, nil
+}
+
+func kiroWrapperArgv(options AgentCLIOptions, warmup bool, argv ...string) []string {
 	install := `command -v "$1" >/dev/null 2>&1 || { echo "kiro-cli 未安装" >&2; exit 127; }`
 	if options.Docker {
 		install = `command -v "$1" >/dev/null 2>&1 || PATH="$PATH:$HOME/.local/bin"
@@ -284,14 +341,18 @@ command -v "$1" >/dev/null 2>&1 || {
 ` + kiroInstallScript(`"$HOME/.local/bin"`) + `
 } >&2 || exit 1`
 	}
+	warmupLine := ""
+	if warmup {
+		warmupLine = "\"$1\" chat --list-models --format json >/dev/null 2>&1\n"
+	}
 	script := `if [ -z "${KIRO_RUNTIME_DIR:-}" ] && [ -n "${AGENTFLOW_KIRO_RUNTIME:-}" ]; then KIRO_RUNTIME_DIR=$AGENTFLOW_KIRO_RUNTIME; export KIRO_RUNTIME_DIR; fi
 if ! command -v "$1" >/dev/null 2>&1 && [ -x "${AGENTFLOW_KIRO_CLI:-}" ]; then PATH="${AGENTFLOW_KIRO_CLI%/*}:$PATH"; fi
 ` + install + `
 export PATH
 /bin/rm -f "$KIRO_HOME"/session-leases/*.lease 2>/dev/null
-"$1" chat --list-models --format json >/dev/null 2>&1
-exec "$@"`
-	return append([]string{"sh", "-c", script, "kiro"}, argv...), env, nil
+` + warmupLine + `exec "$@"`
+	cmd := append([]string{"sh", "-c", script, "kiro"}, argv...)
+	return cmd
 }
 
 // kiroConversationKeep is what a conversation's KIRO_HOME keeps between

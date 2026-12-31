@@ -1177,6 +1177,16 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if !inv.DisableBrowser && runtime.BrowserWantedForExecutor(executor.Kind) {
 		browserMCP = runtime.EnsureSandboxBrowser(ctx, sandbox, workspace, inv.RunID, nil)
 	}
+	kpLease := startRunnerKiroLease(ctx, task.Provider, inv.Agent.Model, inv.RunID, inv.NodeID)
+	if kpLease.errMsg != "" {
+		return execResult{status: domain.RunnerTaskFailed, errMsg: kpLease.errMsg}, nil
+	}
+	if kpLease.useKey {
+		if kpLease.resumeCleared {
+			inv.ResumeSessionID = ""
+		}
+		defer kpLease.cleanup()
+	}
 	prepared, err := d.executor.PrepareRemote(workspace, runtime.RemoteInvocation{
 		InvocationID: inv.InvocationID,
 		Executor:     executor,
@@ -1227,6 +1237,9 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 					}
 				}()
 			}
+		} else if kpLease.useKey {
+			cred := runtime.ProviderCredential{APIKey: kpLease.apiKey()}
+			argv, agentEnv, err = runtime.BindAgentCLICommand(sandbox, workspace, prepared.Command, cred, argv)
 		} else {
 			cred := runtime.ProviderCredential{APIKey: inv.AgentCLIAPIKey, BaseURL: inv.AgentCLIBaseURL, Protocol: inv.AgentCLIProtocol, Models: inv.AgentCLIModels}
 			argv, agentEnv, err = runtime.BindAgentCLICommand(sandbox, workspace, prepared.Command, cred, argv)
@@ -1301,17 +1314,25 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	command := prepared.Command
 	command.Argv = argv
 	command = runtime.WithCommandEnvironment(command, commandEnv)
+	if kpLease.useKey {
+		command = runtime.WithCredentialEnvKeys(command, "KIRO_API_KEY")
+	}
 	stopSSH, err := runtime.BindGitSSH(ctx, sandbox, workspace, &command, gitSSHKeys)
 	if err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("prepare git credentials: %v", err)}, nil
 	}
 	defer stopSSH()
+	runCtx := ctx
+	if kpLease.useKey {
+		runCtx = kpLease.runCtxVal
+	}
 	if sandbox != nil {
-		result = d.executeSandboxProcess(ctx, task, sandbox, command)
+		result = d.executeSandboxProcess(runCtx, task, sandbox, command)
 	} else {
 		command = runtime.WithCodexShellCredentials(command)
-		result = d.executeHostCommand(ctx, task, command, runtime.CommandEnvironment(command))
+		result = d.executeHostCommand(runCtx, task, command, runtime.CommandEnvironment(command))
 	}
+	result = kpLease.processResult(result)
 	if result.status == domain.RunnerTaskSuccess && repositoryFallback {
 		if err := runtime.VerifyGitPreparation(invocationGitHTTPContext(checkoutCtx, inv), workspace, invocationRepositoryContexts(inv)); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("Agent repository preparation failed validation: %v", err), recoveryState: runnerErrorRecoveryState(err)}, nil

@@ -240,7 +240,13 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			options := command.AgentCLI
 			driver := sandboxDriver(sandbox)
 			options.Docker, options.Sandboxed = driver == "docker", driver != "local"
-			argv, env, err := ApplyAgentCLICredential(command.Provider, credentials.AgentCLI[command.Provider], options, home, homeEnv, bound.Argv)
+			providerCred := credentials.AgentCLI[command.Provider]
+			if command.Provider == AgentCLIKiro {
+				if poolKey := KiroKeyFromContext(ctx); poolKey != "" {
+					providerCred.APIKey = poolKey
+				}
+			}
+			argv, env, err := ApplyAgentCLICredential(command.Provider, providerCred, options, home, homeEnv, bound.Argv)
 			if err != nil {
 				return CommandSpec{}, err
 			}
@@ -250,6 +256,9 @@ func bindCommand(ctx context.Context, sandbox Sandbox, workspace string, command
 			}
 			for key, value := range env {
 				bound.environment[key] = value
+			}
+			if command.Provider == AgentCLIKiro && strings.TrimSpace(providerCred.APIKey) != "" {
+				bound = WithCredentialEnvKeys(bound, "KIRO_API_KEY")
 			}
 		default:
 			return CommandSpec{}, fmt.Errorf("unsupported credential binding %q", binding)
