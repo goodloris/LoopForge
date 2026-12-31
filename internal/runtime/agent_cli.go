@@ -438,7 +438,7 @@ func agentCLIKeyMissing(kind string, cred ProviderCredential) error {
 // variable.
 func ApplyAgentCLICredential(kind string, cred ProviderCredential, options AgentCLIOptions, home AgentCLIHome, homeEnv string, argv []string) ([]string, map[string]string, error) {
 	if kind == AgentCLIKiro {
-		return applyKiroLogin(options, home, homeEnv, argv)
+		return applyKiroLogin(options, home, homeEnv, argv, cred.APIKey)
 	}
 	if err := agentCLIKeyMissing(kind, cred); err != nil {
 		return nil, nil, err
